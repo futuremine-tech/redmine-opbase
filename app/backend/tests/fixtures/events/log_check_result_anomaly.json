@@ -1,0 +1,25 @@
+{
+  "system_log": {
+    "cursor": "s=abc124;i=2;b=xyz;m=2;t=2;x=2",
+    "lines": [
+      "Aug 24 10:05:00 host dockerd[1]: error creating container: no space left on device"
+    ],
+    "truncated": false
+  },
+  "instances": [
+    {
+      "instance_key": "primary",
+      "inode": "12345",
+      "offset": 4096,
+      "lines": [
+        "Completed 500 Internal Server Error in 120ms (ActiveRecord::StatementInvalid)"
+      ],
+      "truncated": false,
+      "log_gap": false
+    }
+  ],
+  "processes": {
+    "dockerd": true,
+    "sshd": true
+  }
+}

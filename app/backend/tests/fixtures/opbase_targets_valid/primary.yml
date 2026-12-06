@@ -1,0 +1,10 @@
+# tests/fixtures/opbase_targets_valid/primary.yml
+# TargetRegistry#load_all / #validate の正常系フィクスチャ（primaryロール、URL取得済み想定）
+display_name: "本番Redmine"
+host_id: "redmine-host-1"
+description: "運用系"
+workspace_path: /opt/redmine-workspaces/primary
+url: https://primary.example.com
+image: "futuremine/redmine:6.0.3"
+target_image_tag: "6.0.3"
+auth_delegation: primary

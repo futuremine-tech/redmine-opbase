@@ -1,0 +1,73 @@
+services:
+  app:
+    build: ./app
+    env_file:
+      - opbase.cnf
+    ports:
+      - "127.0.0.1:38180:8080"
+    volumes:
+      - opbase-state:/var/lib/opbase/state
+      - ./opbase-targets.d:/opbase-targets.d
+      - ./opbase-image-catalog:/opbase-image-catalog:ro
+      - ./prometheus/blackbox-targets:/prometheus-blackbox-targets
+      - ./opbase-event-ignore-patterns.yml:/opbase-event-ignore-patterns.yml:ro
+      - ./grafana/dashboards:/opbase-grafana-dashboards
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      grafana:
+        condition: service_healthy
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    env_file:
+      - opbase.cnf
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    # grafanaは常に "/grafana" というサブパス配下でリバースプロキシされる（opbaseがGrafanaへの
+    # 直接アクセスを許さないため）。OPBASE_RELATIVE_URL_ROOT（未設定時は空文字）と組み合わせた
+    # 実際の外部公開パスを起動時にroot_urlへ反映しないと、Grafanaが自分をドメインルートと誤認し、
+    # JS/CSSの絶対パス解決に失敗する（"failed to load its application files"）。
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      # "$$" は docker compose 自身の変数展開を回避し、コンテナ内シェルへ "$" をそのまま渡すための
+      # エスケープ（正引きの "$" 1つだと compose がビルド時に評価し空文字化してしまう）。
+      - |
+        export GF_SERVER_ROOT_URL="http://localhost$${OPBASE_RELATIVE_URL_ROOT}/grafana/"
+        export GF_SERVER_SERVE_FROM_SUB_PATH=true
+        exec /run.sh
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes:
+      - prometheus-data:/prometheus
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/blackbox-targets:/etc/prometheus/blackbox-targets:ro
+    restart: unless-stopped
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.25.0
+    volumes:
+      - ./blackbox/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  grafana-data:
+  prometheus-data:
+  opbase-state:

@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* JS読み込み前の白フラッシュを防ぐため、bodyの既定背景もダークにしておく */
+body {
+  background-color: theme("colors.gray.900");
+}

@@ -1,0 +1,25 @@
+{
+  "system_log": {
+    "cursor": "s=abc123;i=1;b=xyz;m=1;t=1;x=1",
+    "lines": [
+      "Aug 24 10:00:00 host sshd[123]: Accepted publickey for admin from 10.0.0.5 port 55123 ssh2"
+    ],
+    "truncated": false
+  },
+  "instances": [
+    {
+      "instance_key": "primary",
+      "inode": "12345",
+      "offset": 2048,
+      "lines": [
+        "Started GET \"/health\" for 10.0.0.1 at 2026-08-24 10:00:00 +0900"
+      ],
+      "truncated": false,
+      "log_gap": false
+    }
+  ],
+  "processes": {
+    "dockerd": true,
+    "sshd": true
+  }
+}

@@ -1,0 +1,8 @@
+# events/ignore_patterns.py (IgnorePatternStore) テスト用サンプル
+# (opbase-event-ignore-patterns.yml.sample の実体とは独立したテスト専用フィクスチャ)
+- target: redmine_log
+  pattern: '^Started GET /health'
+  reason: "ヘルスチェックの通常アクセスログ"
+- target: system_log
+  pattern: 'Accepted publickey for'
+  reason: "正常なSSH公開鍵認証ログ"

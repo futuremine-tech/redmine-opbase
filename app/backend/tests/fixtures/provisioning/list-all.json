@@ -1,0 +1,46 @@
+{
+  "repositories": [
+    {
+      "cli_option": "--redmine",
+      "repo": "library/redmine",
+      "label": "Redmine < 7.0.0 (official)",
+      "images": [
+        "library/redmine:latest",
+        "library/redmine:6.1.4",
+        "library/redmine:6.1.4-bookworm",
+        "library/redmine:6.1.4-alpine",
+        "library/redmine:6.1.3",
+        "library/redmine:5.1.2",
+        "library/redmine:alpine"
+      ]
+    },
+    {
+      "cli_option": "--redmine",
+      "repo": "futuremine/redmine",
+      "label": "Redmine >= 7.0.0 (futuremine)",
+      "images": [
+        "futuremine/redmine:7.0.1",
+        "futuremine/redmine:7.0.1-bookworm",
+        "futuremine/redmine:7.0.1-trixie",
+        "futuremine/redmine:7.0.0",
+        "futuremine/redmine:7"
+      ]
+    },
+    {
+      "cli_option": "--redmica",
+      "repo": "redmica/redmica",
+      "label": "RedMica < 3.2.0",
+      "error": "fetch_failed"
+    },
+    {
+      "cli_option": "--redmica",
+      "repo": "futuremine/redmica",
+      "label": "RedMica >= 3.2.0",
+      "images": [
+        "futuremine/redmica:latest",
+        "futuremine/redmica:4.1.3",
+        "futuremine/redmica:3.2.0"
+      ]
+    }
+  ]
+}

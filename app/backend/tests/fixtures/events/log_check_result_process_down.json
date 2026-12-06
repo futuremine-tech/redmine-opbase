@@ -1,0 +1,12 @@
+{
+  "system_log": {
+    "cursor": "s=abc125;i=3;b=xyz;m=3;t=3;x=3",
+    "lines": [],
+    "truncated": false
+  },
+  "instances": [],
+  "processes": {
+    "dockerd": false,
+    "sshd": true
+  }
+}

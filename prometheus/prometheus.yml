@@ -1,0 +1,37 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # ホストのCPU・メモリ・ディスク使用量（13-DESIGN-host-selection-and-metrics.md参照）。
+  # node-exporterは使わず、opbase-agentが自己計測した値をappが中継する
+  # （/internal/host-metrics、ホストへは非公開・内部ネットワーク限定）。
+  # scrape_intervalはグローバル既定値（15秒、OPB-REQ-F0502）のまま個別上書きしない
+  # （実機確認・2026-08-23エントリ参照。データの実際の更新頻度（state_cacheの約30秒サイクル）
+  # に合わせて30秒へ個別設定していたが、これは誤りだった。scrape間隔とデータの更新間隔を
+  # 意図的に一致させると、互いに独立した2つの約30秒周期タイマーの位相がズレたときに更新を
+  # 取りこぼしやすくなる（CPU使用率パネルが約2倍の幅で段差状に揺れる原因になっていた）。
+  # 同じ値を複数回scrapeすること自体は問題にならないため、データの更新間隔より十分短い
+  # 間隔でscrapeし、取りこぼしを防ぐ方が正しい）。
+  - job_name: "opbase-host-metrics"
+    static_configs:
+      - targets: ["app:8080"]
+    metrics_path: /internal/host-metrics
+
+  # opbase-targets.d/へ登録されたRedmineインスタンスへのHTTPプローブ（サービス状態、OPB-REQ-F0506）。
+  # プローブ対象リストはappコンテナが起動時にレジストリから生成する
+  # （app/backend/src/opbase/targets/blackbox_targets.py参照、file_sd_configsで自動検知される
+  # ため、対象追加時のPrometheus再起動は不要。ただしapp自体はレジストリ変更のたびに再起動が必要）。
+  - job_name: "blackbox-http"
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    scrape_interval: 1m
+    file_sd_configs:
+      - files: ["/etc/prometheus/blackbox-targets/*.json"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

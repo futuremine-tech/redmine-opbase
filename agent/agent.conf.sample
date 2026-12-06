@@ -1,0 +1,50 @@
+# opbase-agent 設定ファイル（サンプル）
+#
+# install.sh実行後、/etc/opbase-agent/agent.conf としてこの内容を配置し、値を編集してください。
+
+# [必須] opbaseのWebSocketエンドポイントURL（Web UIと同じApache経由の公開エンドポイント）
+# 例: wss://ops.example.com/opbase/ws/agent
+OPBASE_URL=
+
+# [必須] opbase.cnf の OPBASE_AGENT_SHARED_SECRET と同じ値
+OPBASE_AGENT_SHARED_SECRET=
+
+# [任意] このホストの識別に使うhostnameを明示的に指定する場合のみ設定する。
+# 未設定時は `hostname` コマンドの結果（socket.gethostname()）が使われる。
+# opbase-targets.d/ の各エントリの host_id と必ず一致させること。
+# OPBASE_AGENT_HOSTNAME_OVERRIDE=
+
+# [任意] このホストの外部公開用ホスト名またはIPアドレス（OPB-REQ-F0611）。
+# 新規インスタンス作成機能でのurl自動生成（<スキーム>://<この値>/<relative-url-root>）に使用する。
+# ホストごとに一度設定すればよい。未設定のホストは新規作成画面の対象ホスト選択肢に含まれない。
+# OPBASE_AGENT_PUBLIC_HOST=
+
+# [任意] 上記url自動生成に使うスキーム（OPB-REQ-F0623）。http または https のいずれか。
+# 未設定時は http とみなす。それ以外の値を指定するとagent起動時に失敗する。
+# OPBASE_AGENT_PUBLIC_SCHEME=http
+
+# [任意] このホスト上の新規Redmineワークスペースの作成先ベースディレクトリ（OPB-REQ-F0612）。
+# 新規インスタンス作成機能でのworkspace_path算出（<この値>/<relative-url-rootの末尾ディレクトリ名>）
+# に使用する。ホストごとに一度設定すればよい。未設定のホストは新規作成画面の対象ホスト選択肢に
+# 含まれない。
+# OPBASE_AGENT_WORKSPACE_DIR=
+
+# [任意] Proxyハブ機能: 新規作成したインスタンスの公開設定（ProxyPass/ProxyPassReverse）を
+# 書き込むディレクトリ（OPB-REQ-F0622）。Apache基本構成のIncludeOptionalが読み込む対象
+# ディレクトリと一字一句一致させること（絶対パス必須。相対パスを指定するとagent起動時に
+# 失敗する）。未設定のホストでは公開設定の自動化を行わず、従来どおり利用者が手作業で設定する
+# （対象ホスト選択肢からは除外されない）。
+# 例: OPBASE_AGENT_APACHE_PUBLISH_DIR=/etc/httpd/conf.d/opbase.d
+# OPBASE_AGENT_APACHE_PUBLISH_DIR=
+
+# [任意] Proxyハブ機能: Apache設定の構文検証・読み直しに使うコマンド（OPB-REQ-F0622）。
+# 未設定時はRocky Linux等のRHEL系（httpd）向けの既定値を使う。Debian系（apache2）等では
+# 環境に合わせて上書きする。
+# OPBASE_AGENT_APACHE_CONFIGTEST_CMD=apachectl configtest
+# OPBASE_AGENT_APACHE_RELOAD_CMD=systemctl reload httpd
+
+# [任意] Proxyハブ機能: 新規作成前の事前チェック（OPB-REQ-F0709(i)）で、Apacheが読み込んで
+# いる設定ファイルの一覧を取得するコマンド。出力に含まれる設定ファイルのProxyPass行から、
+# 公開パスの重複を検出する。OPBASE_AGENT_APACHE_PUBLISH_DIR設定時のみ使用する。
+# 未設定時はRHEL系（httpd）向けの既定値を使う。
+# OPBASE_AGENT_APACHE_INCLUDES_CMD=apachectl -t -D DUMP_INCLUDES

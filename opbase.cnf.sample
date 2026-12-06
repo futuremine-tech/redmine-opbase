@@ -1,0 +1,74 @@
+# opbase 設定ファイル（サンプル）
+#
+# このファイルを `opbase.cnf` としてコピーし、値を編集してください。
+# `opbase.cnf` は docker-compose.yml の app サービスから env_file: として読み込まれます。
+#
+#   cp opbase.cnf.sample opbase.cnf
+#
+# 認証委譲先Redmine・監視対象インスタンスは、このファイルではなく opbase-targets.d/ 配下の
+# レジストリファイル（1インスタンス1ファイル）で登録します。
+# 詳しくは opbase-targets.d/opbase-targets.yml.sample を参照してください。
+
+# [必須] opbase-agentとの通信認証に使う共有シークレット。
+# 各ホストへ導入する opbase-agent すべてに、同じ値を agent.conf の
+# OPBASE_AGENT_SHARED_SECRET として設定してください。
+# 例: openssl rand -hex 32 で生成した値を設定する
+OPBASE_AGENT_SHARED_SECRET=
+
+# [任意] 本アプリをサブパスで公開する場合のパス（例: /opbase）
+# 先頭は "/" で始まり、末尾に "/" を含めないでください。未指定時はルート（/）で動作します。
+# OPBASE_RELATIVE_URL_ROOT=
+
+# [任意] アプリケーションタイトル文字列。ログイン画面・ログイン後のヘッダ領域に表示します。
+# 削除する、または値を空にすると、どちらの画面にも表示されません（本アプリ自体は既定値を
+# 持ちません）。
+OPBASE_APP_TITLE=Redmine運用基盤(opbase)
+
+# ---- 運用イベント監視機能 ----
+# イベント一覧・denylist（opbase-event-ignore-patterns.yml.sample）については
+# opbase-event-ignore-patterns.yml.sample も参照してください。
+
+# [任意] イベント監視パネルの保持期間（日数）。未指定時は90日
+# OPBASE_EVENT_RETENTION_DAYS=90
+
+# [任意] プロセス異常検知の対象プロセス名（カンマ区切り）。未指定時は dockerd,sshd
+# OPBASE_MONITORED_PROCESSES=dockerd,sshd
+
+# [任意] CPU使用率のwarningしきい値（%）。未指定時は95
+# OPBASE_THRESHOLD_CPU_WARNING_PCT=95
+
+# [任意] CPU使用率の連続超過回数のcriticalしきい値。未指定時は3
+# OPBASE_THRESHOLD_CPU_CRITICAL_STREAK=3
+
+# [任意] メモリ使用率のwarning/criticalしきい値（%）。未指定時は85/95
+# OPBASE_THRESHOLD_MEM_WARNING_PCT=85
+# OPBASE_THRESHOLD_MEM_CRITICAL_PCT=95
+
+# [任意] ディスク使用率のwarning/criticalしきい値（%）。未指定時は80/90
+# OPBASE_THRESHOLD_DISK_WARNING_PCT=80
+# OPBASE_THRESHOLD_DISK_CRITICAL_PCT=90
+
+# [任意] ログイン失敗（opbase自身・Redmine本体いずれも共通）のしきい値回数・時間窓（秒）。
+# 未指定時は5回/300秒
+# OPBASE_THRESHOLD_LOGIN_FAILURE_COUNT=5
+# OPBASE_THRESHOLD_LOGIN_FAILURE_WINDOW_SECONDS=300
+
+# [任意] Redmine二要素認証の再試行（コード誤り。ロックアウトとなる3回目は対象外）の
+# しきい値回数・時間窓（秒）。未指定時は3回/300秒
+# OPBASE_THRESHOLD_TWOFA_FAILURE_COUNT=3
+# OPBASE_THRESHOLD_TWOFA_FAILURE_WINDOW_SECONDS=300
+
+# [任意] critical重要度イベントのメール通知先SMTPサーバ。未設定時はメール通知機能自体を無効化
+# OPBASE_SMTP_HOST=
+
+# [任意] SMTPポート・STARTTLS使用有無。未指定時は587/true
+# OPBASE_SMTP_PORT=587
+# OPBASE_SMTP_USE_TLS=true
+
+# [任意] SMTP認証が必要な場合のみ設定
+# OPBASE_SMTP_USERNAME=
+# OPBASE_SMTP_PASSWORD=
+
+# [OPBASE_SMTP_HOST設定時は必須] メール送信元・通知先（通知先はカンマ区切りで複数可）
+# OPBASE_SMTP_FROM=
+# OPBASE_ALERT_EMAIL_TO=

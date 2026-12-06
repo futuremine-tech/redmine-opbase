@@ -1,0 +1,42 @@
+# opbase レジストリ エントリ（サンプル）
+#
+# このディレクトリ（opbase-targets.d/）には、opbaseが監視・認証委譲の対象とする
+# Redmineインスタンスを、1インスタンス1ファイル（YAML）で登録します。
+#
+#   cp opbase-targets.yml.sample <任意の名前>.yml
+#
+# ファイル名は任意ですが、拡張子は .yml としてください。
+
+# [必須] ダッシュボード上の識別ラベル
+display_name: "本番Redmine"
+
+# [必須] このインスタンスが配置されたホストの実hostname（`hostname` コマンドで確認できる値）。
+# 同一ホストに複数インスタンスを登録する場合は、すべて同じ値にしてください。
+# このホストで稼働する opbase-agent の設定（agent.conf の OPBASE_AGENT_HOSTNAME_OVERRIDE、
+# 未設定時は自動検出される実hostname）と必ず一致させてください。一致しない場合、
+# opbaseはこのエントリの情報を取得できません。
+host_id: "redmine-host-1"
+
+# [任意] 自由記述の説明（顧客名、運用系/予備系などの役割名等）
+# description: ""
+
+# [必須] 対象RDCワークスペースが配置されたディレクトリの絶対パス
+# （opbase-agentが稼働するホスト上のパス。opbase-agentがこのパスで
+#  `activate-workspace-tool.sh` を実行してRDCの info --json を呼び出します）
+workspace_path: "/opt/redmine-workspaces/myredmine"
+
+# [必須] このRedmineへ、あなた自身がブラウザでアクセスするときに使うURLをそのまま入力します。
+# opbaseは常にこのURLをそのまま接続先として使うため、opbaseから見て到達可能かを
+# 意識する必要はありません。
+url: "http://192.168.1.27/redmine7"
+
+# 以下は利用者が入力する項目ではありません。opbase-agentからの自動取得（enrichment）により
+# opbase自身が書き込みます。登録時は空のままにしてください。
+# image:
+# target_image_tag:
+
+# [任意] このインスタンスを opbase ログイン時の認証委譲先として使うかどうか。
+# primary は必ず1件登録してください（未登録の場合、opbaseは起動時に失敗します）。
+# fallback は任意（primaryへ疎通できない場合のフォールバック先）、最大1件まで。
+# 値を設定しない場合、このインスタンスは監視のみの対象（認証委譲には使われない）になります。
+# auth_delegation: "primary"

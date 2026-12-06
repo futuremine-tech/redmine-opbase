@@ -1,0 +1,45 @@
+# 利用者が作成する実設定ファイル（サンプルの opbase.cnf.sample のみをリポジトリで管理する）
+/opbase.cnf
+
+# 利用者が作成するレジストリエントリ（サンプルの opbase-targets.yml.sample のみを管理する）
+/opbase-targets.d/*.yml
+
+# 利用者がRDCの`init --list --json`/`init --list-all --json`で生成するイメージカタログ
+# （サンプルファイルに相当するものは無い、STEP6のREADMEで配置手順を案内する）
+/opbase-image-catalog/*.json
+
+# 利用者が作成するopbase-agent設定（サンプルの agent.conf.sample のみを管理する）
+/agent/agent.conf
+
+# app起動時に生成するblackbox_exporterプローブ対象ファイル（レジストリから自動生成、Prometheus用）
+/prometheus/blackbox-targets/*.json
+
+# 利用者が作成するイベント無視パターン（サンプルの opbase-event-ignore-patterns.yml.sample
+# のみを管理する）
+/opbase-event-ignore-patterns.yml
+
+# app起動時に生成するGrafanaダッシュボード（host-metrics.json.templateとしきい値実効値から
+# 自動生成、Grafana用）
+/grafana/dashboards/host-metrics.json
+
+# Python (backend)
+app/backend/**/__pycache__/
+app/backend/**/*.pyc
+app/backend/.pytest_cache/
+app/backend/**/*.egg-info/
+app/backend/.venv/
+
+# Python (opbase-agent)
+agent/**/__pycache__/
+agent/**/*.pyc
+agent/.pytest_cache/
+agent/**/*.egg-info/
+agent/.venv/
+
+# Node / Svelte (frontend)
+app/frontend/node_modules/
+app/frontend/dist/
+app/frontend/.svelte-kit/
+
+# OS
+.DS_Store

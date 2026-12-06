@@ -1,0 +1,10 @@
+# tests/fixtures/opbase_targets_valid/fallback.yml
+# TargetRegistry#load_all / #validate の正常系フィクスチャ（fallbackロール、URL取得済み想定）
+display_name: "予備Redmine"
+host_id: "redmine-host-2"
+description: "予備系"
+workspace_path: /opt/redmine-workspaces/fallback
+url: https://fallback.example.com
+image: "futuremine/redmine:6.0.3"
+target_image_tag: "6.0.3"
+auth_delegation: fallback

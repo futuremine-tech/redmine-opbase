@@ -1,0 +1,29 @@
+# opbase イベント無視パターン（サンプル）
+#
+# このファイルを `opbase-event-ignore-patterns.yml` としてコピーし、値を編集してください。
+# `opbase-event-ignore-patterns.yml` は docker-compose.yml の app サービスへ読み取り専用で
+# bind mount され、backendが起動時および5分ごと（mtime変化時）に読み込みます。
+#
+#   cp opbase-event-ignore-patterns.yml.sample opbase-event-ignore-patterns.yml
+#
+# target: system_log または redmine_log（denylistの適用対象）
+# pattern: 正規表現（Pythonの re.search で候補行に対して評価します）
+# reason: 除外理由（保守用メモ、将来の運用者が見返せるようにするための記録）
+#
+# コピー後は、以下の既定エントリも含めて自由に編集・削除して構いません。
+
+- target: redmine_log
+  pattern: '^Started GET "/health"'
+  reason: "ヘルスチェックの通常アクセスログ"
+
+- target: redmine_log
+  pattern: '^Completed 200'
+  reason: "正常応答のCompletedログ（500系のみ異常として拾いたいため除外）"
+
+- target: system_log
+  pattern: 'Accepted publickey for'
+  reason: "正常なSSH公開鍵認証ログ"
+
+- target: system_log
+  pattern: 'session opened for user'
+  reason: "正常なsshd/sudoのセッション開始ログ（PAM）"

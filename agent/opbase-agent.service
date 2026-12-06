@@ -1,0 +1,13 @@
+[Unit]
+Description=opbase-agent (Redmineインスタンス監視エージェント)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/opbase-agent/venv/bin/python -m opbase_agent
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,49 @@
+{
+  "title": "Host Metrics",
+  "panels": [
+    {
+      "title": "CPU使用率",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": "__CPU_WARNING_PCT__"}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "title": "メモリ使用率",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": "__MEM_WARNING_PCT__"},
+              {"color": "red", "value": "__MEM_CRITICAL_PCT__"}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "title": "ディスク使用率",
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": "__DISK_WARNING_PCT__"},
+              {"color": "red", "value": "__DISK_CRITICAL_PCT__"}
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

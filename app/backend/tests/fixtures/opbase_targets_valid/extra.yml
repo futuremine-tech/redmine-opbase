@@ -1,0 +1,11 @@
+# tests/fixtures/opbase_targets_valid/extra.yml
+# TargetRegistry#load_all / #validate の正常系フィクスチャ（認証委譲対象ではない追加インスタンス、
+# image/target_image_tag未確定＝opbase-agentからの自動取得待ちの状態を表す）
+display_name: "検証用Redmine"
+host_id: "redmine-host-3"
+description:
+workspace_path: /opt/redmine-workspaces/extra
+url: https://extra.example.com
+image:
+target_image_tag:
+auth_delegation:
