@@ -15,7 +15,8 @@ opbase本体のセットアップは[D01_SETUP.md](D01_SETUP.md)を参照して�
 | 要件 | 詳細 |
 |------|------|
 | `git` | `git`コマンドが利用可能であること、およびGitHub（`https://github.com`）へHTTPSで到達できること。新規インスタンス作成機能のため、`install.sh`がRDC本体（`redmine-docker-workspace-tool`）を自動でgit cloneします |
-| Python | **Python 3.11以上が導入されていること**（`python3`コマンド自体である必要はなく、`python3.11`等でも構いません）。ホストに3.11以上が1つも見つからない場合、`install.sh`実行時に導入方法の例を表示します |
+| Python | **Python 3.11以上が導入されていること**（`python3`コマンド自体である必要はなく、`python3.11`・`python3.15`等のバージョン付きコマンドでも構いません）。`install.sh`は`python3`、続いて`PATH`上の`python3.N`をバージョンの新しい順に探し、3.11以上のものを自動的に選びます。ホストに3.11以上が1つも見つからない場合、`install.sh`実行時に導入方法の例を表示します |
+| プロキシ | HTTPプロキシ経由でしか外部へ到達できない環境では、`sudo`経由でもプロキシの環境変数が引き継がれるよう設定してください（後述「プロキシ環境での導入」参照） |
 | Apache | `httpd`（RHEL系）または`apache2`（Debian系）。新規インスタンス作成機能をこのホストで使う場合に必要です（後述「インストール手順」手順3参照）。設定例は[D01_SETUP.md](D01_SETUP.md)「Apacheの設定」を参照してください |
 
 ## インストール手順
@@ -33,6 +34,17 @@ opbase本体のセットアップは[D01_SETUP.md](D01_SETUP.md)を参照して�
    作成機能でRDCコマンドを実行するため、RDC本体（`redmine-docker-workspace-tool`）を固定パス
    `/opt/opbase-agent/rdc-clone`へ、この`opbase-agent`の版が動作確認済みのバージョンで自動的に
    git cloneします（前述「前提条件」のgit・GitHub到達性が必要です）。
+
+   自動で選ばれるもの以外のPythonを使う場合は、環境変数`PYTHON`で指定します。`sudo`は既定で
+   環境変数を引き継がないため、`.bash_profile`等で`export`した`PYTHON`は`sudo ./install.sh`
+   では使われません。次のように`sudo`の呼び出し自体に渡してください。
+
+   ```bash
+   sudo PYTHON=/usr/bin/python3.11 ./install.sh
+   ```
+
+   `/usr/local/bin`等に導入したPythonも、`sudo`の`secure_path`の設定によっては自動では
+   見つからないことがあります。その場合も同じ方法で指定してください。
 
 3. `/etc/opbase-agent/agent.conf`を編集します。
 
@@ -74,6 +86,40 @@ opbase本体のセットアップは[D01_SETUP.md](D01_SETUP.md)を参照して�
 
    接続が確立すると、opbaseが対象ファイル（`opbase-targets.d/`配下の`.yml`）へ、稼働イメージ名・
    バージョン等の情報を既存のコメント・キー順序を保持したまま自動的に書き戻すようになります。
+
+## プロキシ環境での導入
+
+`install.sh`は、実行環境の構築時に`pip install`でPythonパッケージを、RDC本体の取得時に
+`git clone`でGitHubからソースを取得します。HTTPプロキシ経由でしか外部へ到達できない環境では、
+これらがプロキシの環境変数（`http_proxy`・`https_proxy`等）を参照できる必要があります。
+
+`sudo`は既定で環境変数を引き継がない（`env_reset`）ため、ログインシェルでプロキシの環境変数を
+`export`していても、`sudo ./install.sh`ではプロキシが使われず、取得に失敗します。プロキシの
+環境変数を`sudo`経由でも引き継ぐよう、以下の手順でsudoersに設定を追加してください。
+
+1. `visudo`で設定ファイルを新規作成します（構文誤りがあると保存時に検出されます）。
+
+   ```bash
+   sudo visudo -f /etc/sudoers.d/proxy-env
+   ```
+
+2. 次の1行を記述して保存します。
+
+   ```text
+   Defaults env_keep += "http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY"
+   ```
+
+3. 設定は保存した時点で以降の`sudo`実行に反映されます（再起動等は不要です）。プロキシの環境
+   変数を`export`したシェルで、引き継がれていることを確認します。
+
+   ```bash
+   sudo env | grep -i _proxy
+   ```
+
+   `http_proxy`等が表示されれば設定は完了です。その後、通常どおり`sudo ./install.sh`を実行して
+   ください。
+
+`install.sh`はsudoersの設定を変更しません。上記の設定はホストの管理者が行ってください。
 
 ## host_idの注意点
 
