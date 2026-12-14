@@ -85,3 +85,34 @@ def test_status_returns_idle_when_no_job() -> None:
     response = client.get("/api/operations/status")
 
     assert response.json() == {"provisioning": {"status": "idle"}}
+
+
+def test_status_includes_plugin_reflect_key() -> None:
+    """[OPB-REQ-F0812] プラグインの反映のジョブの状態を{"plugin_reflect": ...}で返す
+    （1G-DESIGN-plugin-management.md 7.4節。frontendの常駐ポーリングを増やさない）"""
+    provisioning_service = Mock()
+    provisioning_service.current_job_status_dict.return_value = {"status": "idle"}
+    plugin_reflect_service = Mock()
+    plugin_reflect_service.current_job_status_dict.return_value = {
+        "status": "running",
+        "target_id": "primary",
+        "steps": [{"name": "docker compose build", "state": "in_progress", "rollback": False}],
+    }
+    session_store = Mock()
+    session_store.verify.return_value = Mock()
+    app = FastAPI()
+    app.include_router(create_router(session_store, provisioning_service, plugin_reflect_service))
+    client = TestClient(app)
+    client.cookies.set(SESSION_COOKIE_NAME, "valid-session-token")
+
+    response = client.get("/api/operations/status")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "provisioning": {"status": "idle"},
+        "plugin_reflect": {
+            "status": "running",
+            "target_id": "primary",
+            "steps": [{"name": "docker compose build", "state": "in_progress", "rollback": False}],
+        },
+    }

@@ -25,8 +25,9 @@
 #      （既に同じか新しい場合は変更しない。新しい場合は警告を表示する、OPB-REQ-F0610・F0618）
 #   3. いずれかに変更があった場合のみ opbase-agent を自動的に再起動する（OPB-REQ-F0614）
 #
-# 新規インスタンス作成処理の実行中（OPB-REQ-F0615）、またはRDCクローンに手作業の変更がある
-# 場合（OPB-REQ-F0617）は、更新を行わず理由を表示して終了します。更新の途中で失敗した場合は、
+# 新規インスタンス作成処理の実行中（OPB-REQ-F0615）、プラグインの反映の実行中（反映前の
+# バックアップが残っている場合を含む、OPB-REQ-F0816・F0819）、またはRDCクローンに手作業の変更が
+# ある場合（OPB-REQ-F0617）は、更新を行わず理由を表示して終了します。更新の途中で失敗した場合は、
 # opbase-agent本体・RDCクローンとも更新前の状態のまま終了します（OPB-REQ-F0616）。
 
 set -e
@@ -44,10 +45,13 @@ RDC_CLONE_URL="https://github.com/futuremine-tech/redmine-docker-workspace-tool.
 # このopbase-agent版が動作確認済みのRDCバージョン（下限）。RDC公開版の`--version`オプション
 # （内部で`git describe --tags --abbrev=0`を実行）で確認できる（OPB-REQ-F0610、2026-09-25改訂:
 # 「揃える」ではなく「このバージョン以上であることを保証する」方式。1A-DESIGN-agent-update-flow.md参照）。
-RDC_PINNED_VERSION="v0.9.8"
+RDC_PINNED_VERSION="v0.9.8c"
 
 # opbase-agentの実行に使うPythonの選択関数（3.11以上、OPB-REQ-F0619〜F0621）。
 . "$SCRIPT_DIR/lib/python_selector.sh"
+
+# プラグインの反映の実行中かどうかの判定（1G-DESIGN-plugin-management.md 4.6節）。
+. "$SCRIPT_DIR/lib/reflect_guard.sh"
 
 # $1で指定したRDCクローンの`redmine-docker-workspace --version`出力からバージョン部分のみを返す
 # （出力例: "redmine-docker-workspace v0.9.7"）。取得できない場合は空文字を返す。
@@ -111,6 +115,18 @@ update_flow() {
     if pgrep -f "$RDC_CLONE_DIR/bin/redmine-docker-workspace auto" >/dev/null 2>&1; then
         echo "==> 新規インスタンス作成処理が実行中のため、更新しませんでした。"
         echo "    作成処理の完了後に、あらためて本スクリプトを実行してください。"
+        exit 0
+    fi
+
+    # プラグインの反映の実行中（バックアップの保管領域にmetadata.jsonがある）は、いずれも変更
+    # せず終了する。反映の途中でagentが止まった場合も、残ったバックアップを次の反映の開始時に
+    # 確認できるよう、ここでは何も変更しない（1G-DESIGN-plugin-management.md 4.6節）。
+    REFLECT_BACKUP_DIR=$(reflect_backup_dir "$CONFIG_FILE")
+    if plugin_reflect_in_progress "$REFLECT_BACKUP_DIR"; then
+        echo "==> プラグインの反映の実行中、または反映前のバックアップが残っているため、更新しませんでした。"
+        echo "    反映の完了後（バックアップが残っている場合は、opbaseの画面で次の反映を開始する際に"
+        echo "    削除してから）、あらためて本スクリプトを実行してください。"
+        echo "    バックアップの保管領域: $REFLECT_BACKUP_DIR"
         exit 0
     fi
 

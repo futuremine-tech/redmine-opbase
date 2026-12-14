@@ -494,3 +494,32 @@ def test_stop_instance_result_message_calls_agent_hub_resolve() -> None:
         )
 
     agent_hub.resolve.assert_called_once_with("req-1", ok=True, data={}, error=None)
+
+
+@pytest.mark.parametrize(
+    "message_type",
+    [
+        "plugin_reflect_preflight_result",
+        "plugin_reflect_start_result",
+        "plugin_reflect_status_result",
+        "plugin_reflect_cancel_result",
+    ],
+)
+def test_plugin_reflect_result_messages_call_agent_hub_resolve(message_type: str) -> None:
+    """[OPB-REQ-F0812, F0814, F0815] プラグインの反映の4種の結果メッセージでagent_hub.resolveが
+    呼ばれる（許可リストへの追記漏れの回帰防止、1G-DESIGN-plugin-management.md 7.4節）"""
+    agent_hub = Mock(spec=AgentHub)
+    client = make_client(agent_hub)
+
+    with client.websocket_connect(
+        "/ws/agent",
+        headers={
+            "Authorization": f"Bearer {SHARED_SECRET}",
+            "X-Opbase-Hostname": "redmine-host-1",
+        },
+    ) as websocket:
+        websocket.send_json(
+            {"type": message_type, "request_id": "req-1", "ok": True, "data": {"accepted": True}}
+        )
+
+    agent_hub.resolve.assert_called_once_with("req-1", ok=True, data={"accepted": True}, error=None)

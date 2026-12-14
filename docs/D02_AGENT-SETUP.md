@@ -66,6 +66,12 @@ opbase本体のセットアップは[D01_SETUP.md](D01_SETUP.md)を参照して�
    | `OPBASE_AGENT_APACHE_CONFIGTEST_CMD`／`OPBASE_AGENT_APACHE_RELOAD_CMD` | 構文検証・reloadに使うコマンド | 任意。未設定時はRocky Linux等のRHEL系`httpd`向けの既定値を使います |
    | `OPBASE_AGENT_APACHE_INCLUDES_CMD` | 設定ファイルの一覧の取得に使うコマンド | 任意。既定: `apachectl -t -D DUMP_INCLUDES` |
 
+   **プラグイン管理機能（プラグインの追加・更新・削除の反映）を使う場合**
+
+   | 設定項目 | 設定内容 | 備考 |
+   |---|---|---|
+   | `OPBASE_AGENT_BACKUP_DIR` | 反映前のバックアップ（DBのデータ・プラグイン構成）の保管先ディレクトリ（絶対パス） | 任意。未設定時は`/var/lib/opbase-agent/backup`。`opbase-agent`の起動時に、無ければ権限0700で作成します。相対パスを指定すると起動に失敗します。DBボリュームの使用量とプラグイン構成の合計に、余裕分（1GiB）を加えた空き容量が必要です |
+
    作成前の事前チェックでは、Apacheが読み込んでいる設定ファイル全体から同じ公開パス
    （前方一致を含む）への転送設定を検出して作成を止めます。`OPBASE_AGENT_APACHE_PUBLISH_DIR`を
    読み込むApacheの基本構成（`IncludeOptional`等）の導入手順は[D01_SETUP.md](D01_SETUP.md)

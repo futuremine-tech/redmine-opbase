@@ -214,3 +214,15 @@ def test_asgi_import_does_not_make_third_party_info_logs_noisy() -> None:
 
     assert "MARKER-THIRD-PARTY-NOISE" not in result.stderr
     assert "MARKER-THIRD-PARTY-NOISE" not in result.stdout
+
+
+def test_plugin_reflect_routes_are_registered(tmp_path: Path) -> None:
+    """[OPB-REQ-F0810] プラグインの予約・反映のルーターがアプリへ登録されている
+    （未ログインで401。未登録なら404になる）"""
+    _write_primary_entry(tmp_path)
+    settings = Settings(relative_url_root="/opbase", agent_shared_secret="secret")
+    app = create_app(settings, targets_dir=str(tmp_path))
+
+    with TestClient(app) as client:
+        assert client.get("/opbase/api/targets/primary/plugin-reservations").status_code == 401
+        assert client.post("/opbase/api/plugin-reflect/cancel").status_code == 401

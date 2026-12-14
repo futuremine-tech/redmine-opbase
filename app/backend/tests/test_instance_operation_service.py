@@ -261,3 +261,79 @@ class TestPublishRetry:
             await service.publish_retry(entry, agent_hub)
 
         agent_hub.request_publish_instance.assert_not_awaited()
+
+
+class TestAcquireRelease:
+    """プラグインの反映（1G-DESIGN-plugin-management.md 5.2節）が、ジョブの実行中に外部から
+    インスタンス単位の排他を保持するためのacquire/release"""
+
+    def test_acquire_then_conflict(self) -> None:
+        """[OPB-REQ-F0813] 異常系: 保持中に同じtarget_idを取得するとOperationConflictError"""
+        service = InstanceOperationService()
+        service.acquire("primary")
+        with pytest.raises(OperationConflictError):
+            service.acquire("primary")
+
+    def test_acquire_is_per_target(self) -> None:
+        """[OPB-REQ-F0813] 別のインスタンスは取得できる"""
+        service = InstanceOperationService()
+        service.acquire("primary")
+        service.acquire("secondary")
+
+    def test_release_allows_reacquire(self) -> None:
+        """[OPB-REQ-F0813] 解放後は再び取得できる。保持していないtarget_idの解放は何もしない"""
+        service = InstanceOperationService()
+        service.release("primary")
+        service.acquire("primary")
+        service.release("primary")
+        service.acquire("primary")
+
+    async def test_start_and_stop_rejected_while_acquired(self) -> None:
+        """[OPB-REQ-F0813] 反映が保持している間は、同じインスタンスの起動・停止・公開設定の
+        再試行を拒否し、agentへは問い合わせない"""
+        entry = make_entry()
+        agent_hub = Mock()
+        agent_hub.request_start_instance = AsyncMock()
+        agent_hub.request_stop_instance = AsyncMock()
+        agent_hub.request_publish_instance = AsyncMock()
+        state_cache = Mock()
+        state_cache.refresh = AsyncMock()
+        service = InstanceOperationService()
+        service.acquire("primary")
+
+        with pytest.raises(OperationConflictError):
+            await service.start(entry, agent_hub, state_cache)
+        with pytest.raises(OperationConflictError):
+            await service.stop(entry, agent_hub, state_cache)
+        with pytest.raises(OperationConflictError):
+            await service.publish_retry(entry, agent_hub)
+        agent_hub.request_start_instance.assert_not_awaited()
+        agent_hub.request_stop_instance.assert_not_awaited()
+        agent_hub.request_publish_instance.assert_not_awaited()
+
+    async def test_acquire_rejected_while_start_in_progress(self) -> None:
+        """[OPB-REQ-F0813] 起動の実行中は、反映が同じインスタンスの排他を取得できない"""
+        import asyncio
+
+        entry = make_entry()
+        gate = asyncio.Event()
+
+        async def _slow_start(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            await gate.wait()
+            return AgentInfoResult(ok=True, data={}, error=None)
+
+        agent_hub = Mock()
+        agent_hub.request_start_instance = AsyncMock(side_effect=_slow_start)
+        state_cache = Mock()
+        state_cache.refresh = AsyncMock()
+        service = InstanceOperationService()
+
+        task = asyncio.ensure_future(service.start(entry, agent_hub, state_cache))
+        await asyncio.sleep(0)
+        try:
+            with pytest.raises(OperationConflictError):
+                service.acquire("primary")
+        finally:
+            gate.set()
+            await task
+        service.acquire("primary")

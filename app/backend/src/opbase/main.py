@@ -43,7 +43,11 @@ from opbase.targets.host_metrics_cache import HostMetricsCache
 from opbase.targets.host_metrics_routes import create_router as create_host_metrics_router
 from opbase.targets.instance_operation_routes import create_router as create_instance_operation_router
 from opbase.targets.instance_operation_service import InstanceOperationService
+from opbase.targets.job_slot import JobSlot
 from opbase.targets.operations_routes import create_router as create_operations_router
+from opbase.targets.plugin_reflect_routes import create_router as create_plugin_reflect_router
+from opbase.targets.plugin_reflect_service import PluginReflectService
+from opbase.targets.plugin_reservation_store import PluginReservationStore
 from opbase.targets.provisioning_routes import create_router as create_provisioning_router
 from opbase.targets.provisioning_service import ProvisioningService
 from opbase.targets.registry import load_all, validate
@@ -141,10 +145,23 @@ def create_inner_app(
         thresholds=settings.thresholds,
         notifier_settings=settings.smtp,
     )
+    # 新規作成とプラグインの反映が共有する「システム全体で同時に1件まで」のジョブスロット
+    # （1G-DESIGN-plugin-management.md 5.1節）
+    job_slot = JobSlot()
     provisioning_service = ProvisioningService(
-        agent_hub, entries, Path(targets_dir), host_metrics_cache
+        agent_hub, entries, Path(targets_dir), host_metrics_cache, job_slot=job_slot
     )
     instance_operation_service = InstanceOperationService()
+    plugin_reservations = PluginReservationStore()
+    plugin_reflect_service = PluginReflectService(
+        agent_hub,
+        entries,
+        state_cache,
+        host_metrics_cache,
+        job_slot,
+        instance_operation_service,
+        plugin_reservations,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -178,10 +195,17 @@ def create_inner_app(
     app.include_router(
         create_provisioning_router(session_store, provisioning_service, Path(catalog_dir))
     )
-    app.include_router(create_operations_router(session_store, provisioning_service))
+    app.include_router(
+        create_operations_router(session_store, provisioning_service, plugin_reflect_service)
+    )
     app.include_router(
         create_instance_operation_router(
             session_store, entries, agent_hub, state_cache, instance_operation_service
+        )
+    )
+    app.include_router(
+        create_plugin_reflect_router(
+            session_store, entries, state_cache, plugin_reservations, plugin_reflect_service
         )
     )
 

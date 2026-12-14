@@ -253,3 +253,66 @@ def test_load_defaults_apache_includes_cmd_when_absent(tmp_path: Path) -> None:
     )
     settings = load(conf_path)
     assert settings.apache_includes_cmd == "apachectl -t -D DUMP_INCLUDES"
+
+
+# ---- プラグイン管理（1G-DESIGN-plugin-management.md 7.7節）: OPBASE_AGENT_BACKUP_DIR ----
+
+
+def test_load_reads_backup_dir_when_present(tmp_path: Path) -> None:
+    """[OPB-REQ-F0816] 正常系: OPBASE_AGENT_BACKUP_DIRの値を反映する"""
+    conf_path = tmp_path / "agent.conf"
+    conf_path.write_text(
+        "OPBASE_URL=wss://opbase.example.com/opbase/ws/agent\n"
+        "OPBASE_AGENT_SHARED_SECRET=s3cr3t\n"
+        "OPBASE_AGENT_BACKUP_DIR=/srv/opbase-backup\n",
+        encoding="utf-8",
+    )
+    assert load(conf_path).backup_dir == "/srv/opbase-backup"
+
+
+def test_load_defaults_backup_dir_when_absent(tmp_path: Path) -> None:
+    """[OPB-REQ-F0816] 正常系: 未設定時は/var/lib/opbase-agent/backup"""
+    conf_path = tmp_path / "agent.conf"
+    conf_path.write_text(
+        "OPBASE_URL=wss://opbase.example.com/opbase/ws/agent\n"
+        "OPBASE_AGENT_SHARED_SECRET=s3cr3t\n",
+        encoding="utf-8",
+    )
+    assert load(conf_path).backup_dir == "/var/lib/opbase-agent/backup"
+
+
+def test_load_raises_when_backup_dir_is_relative_path(tmp_path: Path) -> None:
+    """[OPB-REQ-F0816] 異常系: 相対パスはagentの起動を失敗させる"""
+    conf_path = tmp_path / "agent.conf"
+    conf_path.write_text(
+        "OPBASE_URL=wss://opbase.example.com/opbase/ws/agent\n"
+        "OPBASE_AGENT_SHARED_SECRET=s3cr3t\n"
+        "OPBASE_AGENT_BACKUP_DIR=backup\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AgentConfigError):
+        load(conf_path)
+
+
+def test_ensure_backup_dir_creates_directory_with_mode_0700(tmp_path: Path) -> None:
+    """[OPB-REQ-F0816] 正常系: 保管領域が無ければ権限0700で作成する"""
+    from opbase_agent.config import ensure_backup_dir
+
+    backup_dir = tmp_path / "var" / "backup"
+    settings = AgentSettings(opbase_url="ws://x", shared_secret="s", backup_dir=str(backup_dir))
+    assert ensure_backup_dir(settings) == backup_dir
+    assert backup_dir.is_dir()
+    assert backup_dir.stat().st_mode & 0o777 == 0o700
+
+
+def test_ensure_backup_dir_keeps_existing_contents(tmp_path: Path) -> None:
+    """[OPB-REQ-F0819] 既存の保管領域（残存バックアップ）の中身は変更しない"""
+    from opbase_agent.config import ensure_backup_dir
+
+    backup_dir = tmp_path / "backup"
+    backup_dir.mkdir(mode=0o755)
+    (backup_dir / "metadata.json").write_text("{}", encoding="utf-8")
+    settings = AgentSettings(opbase_url="ws://x", shared_secret="s", backup_dir=str(backup_dir))
+    ensure_backup_dir(settings)
+    assert (backup_dir / "metadata.json").read_text(encoding="utf-8") == "{}"
+    assert backup_dir.stat().st_mode & 0o777 == 0o700

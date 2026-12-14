@@ -28,6 +28,11 @@ vi.mock("./stores/session", async (importOriginal) => {
 vi.mock("./stores/backgroundOperations", () => ({
   startPolling: vi.fn(),
   stopPolling: vi.fn(),
+  // InstanceDetail・PluginManagerが参照する（プラグインの反映、1G-DESIGN-plugin-management.md 8節）
+  pluginReflect: { subscribe: (fn: (v: unknown) => void) => { fn({ status: "idle" }); return () => {}; } },
+  cancelPluginReflect: vi.fn(),
+  acknowledgePluginReflect: vi.fn(),
+  fetchOperations: vi.fn(),
 }));
 
 vi.mock("./stores/targets", () => ({

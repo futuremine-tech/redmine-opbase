@@ -1,0 +1,71 @@
+{
+  "_comment": "agent/tests/fixtures/ と app/backend/tests/fixtures/ に同一内容で置く。両方のテストで同じ表を使い、入力規則の一致を確認する（1G-DESIGN-plugin-management.md 6.2節）",
+  "url": {
+    "valid": [
+      "https://github.com/example/redmine_agile.git",
+      "https://github.com/example/redmine_agile",
+      "https://git.example.com:8443/group/sub/redmine_foo.git",
+      "https://example.com/a_b-c.d~e/f"
+    ],
+    "invalid": [
+      "",
+      "aaaaa",
+      "http://github.com/example/redmine_agile.git",
+      "git@github.com:example/redmine_agile.git",
+      "ssh://github.com/example/redmine_agile.git",
+      "file:///etc/passwd",
+      "ext::sh -c touch% /tmp/pwned",
+      "-https://github.com/example/x",
+      "https://github.com/example/x;rm -rf /",
+      "https://github.com/example/x $(id)",
+      "https://github.com/example/x`id`",
+      "https://github.com/example/x\nhttps://evil",
+      "https://github.com/example/x?ref=main",
+      "https://github.com/example/x#v1.0.0",
+      "https://user:pass@github.com/example/x",
+      "https://github.com",
+      "https://github.com/",
+      "https://github.com:999999/example/x",
+      "https://github.com/example/<script>"
+    ]
+  },
+  "name": {
+    "valid": ["redmine_agile", "a", "_hidden", "plugin-1", "A1_b-2"],
+    "invalid": [
+      "",
+      "-force",
+      "..",
+      "../etc",
+      "a/b",
+      "a.b",
+      "a b",
+      "a;b",
+      "a\nb",
+      "<script>",
+      "日本語"
+    ]
+  },
+  "ref": {
+    "valid": ["main", "v1.0.0", "feature/foo", "1.2.3-rc.1", "_tmp", "abc123def"],
+    "invalid": [
+      "-b",
+      "--upload-pack=touch",
+      "a..b",
+      "..",
+      "a b",
+      "a;b",
+      "a\nb",
+      "$(id)",
+      "refs/heads/~1",
+      "v1.0^",
+      "a:b"
+    ]
+  },
+  "derive_name": [
+    ["https://github.com/example/redmine_agile.git", "redmine_agile"],
+    ["https://github.com/example/redmine_agile", "redmine_agile"],
+    ["https://git.example.com/group/sub/redmine_foo.git", "redmine_foo"],
+    ["https://github.com/example/redmine_agile/", "redmine_agile"],
+    ["https://github.com/example/.git", null]
+  ]
+}
