@@ -33,6 +33,10 @@ opbaseはRedmine本体には一切手を加えません（REST API / BASIC認証
    `opbase.cnf`に各種設定を行います。`opbase.cnf.sample`のコメントに必須・任意の区別と
    設定内容が書かれています（詳細は[D05_REFERENCE.md](D05_REFERENCE.md)を参照してください）。
 
+   必須設定の`OPBASE_AGENT_SHARED_SECRET`は、この時点で手動設定しなくても構いません。
+   次の手順3で`opbase-agent`を導入する際、登録ツールを使うと自動生成・自動反映できます
+   （[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)「OPBASE_URL・共有シークレットの自動設定」参照）。
+
 3. 対象インスタンスが配置される各ホストへ `opbase-agent` を導入します
    （[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)参照）。`opbase-agent` は、opbase自身と同一ホスト
    であっても別途導入が必要です。まだ登録できるRedmineインスタンスが無い場合に備え、次の手順の

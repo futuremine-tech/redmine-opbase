@@ -46,7 +46,58 @@ opbase本体のセットアップは[D01_SETUP.md](D01_SETUP.md)を参照して�
    `/usr/local/bin`等に導入したPythonも、`sudo`の`secure_path`の設定によっては自動では
    見つからないことがあります。その場合も同じ方法で指定してください。
 
-3. `/etc/opbase-agent/agent.conf`を編集します。
+3. `/etc/opbase-agent/agent.conf`の`OPBASE_URL`・`OPBASE_AGENT_SHARED_SECRET`を設定します。
+
+   ### OPBASE_URL・共有シークレットの自動設定（推奨）
+
+   登録ツールを使うと、これらの値を両方のファイルへ手作業で書き写す必要がなくなります。
+
+   1. opbase本体のホストで、登録ツールを起動します（`docker compose`不要、Python標準ライブラリ
+      のみで動作します。`opbase.cnf`が未作成の状態でも、既に稼働中の状態でも実行できます）。
+
+      ```bash
+      cd redmine-opbase   # opbase本体のリポジトリ
+      python3 tools/register.py
+      ```
+
+      既定では全インターフェースのポート`38380`で、1ホスト分の登録を待ち受けます
+      （`--listen-port`で変更可）。opbaseの公開ポートが既定の80番以外の場合は`--port`で、
+      算出される`OPBASE_URL`自体が実態と合わない場合（ホスト名・NAT越し等）は`--opbase-url`で
+      明示的に上書きしてください。**登録ツールが自動算出する`OPBASE_URL`は常に`ws://`
+      （非TLS）です。**[D01_SETUP.md](D01_SETUP.md)「Apacheの設定」のようにリバースプロキシで
+      TLS終端する構成（`wss://`でアクセスする場合）は、必ず`--opbase-url`で完全なURL
+      （例: `--opbase-url wss://ops.example.com/opbase/ws/agent`）を明示的に指定してください。
+
+   2. `opbase-agent`を導入するホストで、手順2の`install.sh`実行時に`--register`を指定します
+      （まだ導入していない場合はそのまま、導入済みの場合は再実行してください）。
+
+      ```bash
+      sudo ./install.sh --register <opbase本体のホスト>:38380
+      ```
+
+      agentが自己申告するホスト識別子（hostname）を上書きしたい場合は、`--hostname-override`も
+      併せて指定してください（後述「host_idの注意点」参照）。
+
+      ```bash
+      sudo ./install.sh --register <opbase本体のホスト>:38380 --hostname-override <name>
+      ```
+
+   3. 登録ツール側に接続元の情報（接続元IP・自己申告hostname）が表示されるので、内容を確認して
+      `y`を入力すると承認されます。承認すると、`opbase.cnf`の`OPBASE_AGENT_SHARED_SECRET`
+      （既存値があればそれを再利用し、無ければ新規生成）、および`agent.conf`の`OPBASE_URL`・
+      `OPBASE_AGENT_SHARED_SECRET`（`--hostname-override`指定時は`OPBASE_AGENT_HOSTNAME_OVERRIDE`
+      も）が自動的に書き込まれ、`opbase-agent`が自動的に再起動されます。登録ツールは1件処理すると
+      終了するため、複数ホストを登録する場合はホストごとに手順1から繰り返してください。
+
+      新しい共有シークレットを生成した場合、opbaseが既に稼働中であれば、有効にするため
+      `docker compose up -d`を実行してください（登録ツールの出力にも案内が表示されます）。
+
+      登録ツール・`install.sh`間の通信は、LAN内等の信頼できるネットワークでの利用を前提とした
+      非TLS（`http`/`ws`）通信です。WAN越しの運用は想定していません。
+
+   ### 手動設定
+
+   登録ツールを使わない場合は、以下を手動で設定してください。
 
    **必須設定**
 
@@ -77,7 +128,8 @@ opbase本体のセットアップは[D01_SETUP.md](D01_SETUP.md)を参照して�
    読み込むApacheの基本構成（`IncludeOptional`等）の導入手順は[D01_SETUP.md](D01_SETUP.md)
    「Apacheの設定」を参照してください。
 
-4. サービスを起動します。
+4. サービスを起動します（自動設定を使った場合、登録完了時に`install.sh`が自動的に再起動
+   しているため、この手順は不要です）。
 
    ```bash
    sudo systemctl restart opbase-agent
@@ -132,7 +184,10 @@ opbase本体のセットアップは[D01_SETUP.md](D01_SETUP.md)を参照して�
 `opbase-agent`は異常終了時・ホスト再起動後も自動的に再起動されます（systemdによる自動再起動）。
 `opbase-targets.d/`の`host_id`は、このホストの`hostname`コマンドの結果（`agent.conf`の
 `OPBASE_AGENT_HOSTNAME_OVERRIDE`で上書きした場合はその値）と必ず一致させてください（一致しないと、
-どのエージェントがどのホストのものかopbase側で正しく対応づけられません）。
+どのエージェントがどのホストのものかopbase側で正しく対応づけられません）。登録ツールを使う場合は、
+`install.sh`実行時の`--hostname-override`指定がそのまま`agent.conf`の
+`OPBASE_AGENT_HOSTNAME_OVERRIDE`へ反映されます（前述「OPBASE_URL・共有シークレットの自動設定」
+参照）。
 
 導入後の設定変更・更新の方法は[D03_OPERATIONS.md](D03_OPERATIONS.md)「opbase-agentの運用」を
 参照してください。

@@ -36,6 +36,12 @@ agent/.pytest_cache/
 agent/**/*.egg-info/
 agent/.venv/
 
+# Python (opbase-tools)
+tools/**/__pycache__/
+tools/**/*.pyc
+tools/.pytest_cache/
+tools/.venv/
+
 # Node / Svelte (frontend)
 app/frontend/node_modules/
 app/frontend/dist/

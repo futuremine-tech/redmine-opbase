@@ -53,6 +53,10 @@ RDC_PINNED_VERSION="v0.9.8c"
 # プラグインの反映の実行中かどうかの判定（1G-DESIGN-plugin-management.md 4.6節）。
 . "$SCRIPT_DIR/lib/reflect_guard.sh"
 
+# --register・--hostname-overrideの引数解析（エージェント登録ネゴシエーションツール、
+# OPB-REQ-F0903・F0908、1H-DESIGN-agent-setup-negotiation.md 5.3・5.4節）。
+. "$SCRIPT_DIR/lib/cli_args.sh"
+
 # $1で指定したRDCクローンの`redmine-docker-workspace --version`出力からバージョン部分のみを返す
 # （出力例: "redmine-docker-workspace v0.9.7"）。取得できない場合は空文字を返す。
 rdc_version() {
@@ -230,6 +234,10 @@ update_flow() {
     fi
 }
 
+if ! parse_install_args "$@"; then
+    exit 1
+fi
+
 PYTHON_BIN=""
 if ! select_python; then
     exit 1
@@ -240,4 +248,18 @@ if [ -d "$INSTALL_DIR/venv" ] && [ -f "$CONFIG_FILE" ]; then
     update_flow
 else
     first_install
+fi
+
+# エージェント登録ネゴシエーション（OPB-REQ-F0903・F0908）: --register指定時のみ、
+# 通常のインストール/更新処理の完了後に実行する。
+if [ -n "$REGISTER_TARGET" ]; then
+    echo "==> opbase側へ登録します: $REGISTER_TARGET"
+    if ! "$PYTHON_BIN" "$SCRIPT_DIR/register_client.py" --target "$REGISTER_TARGET" \
+        --config "$CONFIG_FILE" ${HOSTNAME_OVERRIDE:+--hostname-override "$HOSTNAME_OVERRIDE"}; then
+        echo "登録に失敗しました。インストール/更新自体は完了しています。" >&2
+        echo "設定を確認のうえ、あらためて --register を指定して本スクリプトを実行してください。" >&2
+        exit 1
+    fi
+    echo "==> 登録が完了したため、opbase-agentを再起動します"
+    systemctl restart opbase-agent
 fi
