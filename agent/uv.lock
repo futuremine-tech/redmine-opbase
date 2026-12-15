@@ -25,6 +25,7 @@ name = "opbase-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "python-pam" },
     { name = "websockets" },
 ]
 
@@ -35,7 +36,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "websockets", specifier = ">=13" }]
+requires-dist = [
+    { name = "python-pam", specifier = ">=2.0" },
+    { name = "websockets", specifier = ">=13" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -97,6 +101,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/43/7c/d36d04db312ecf4298932ef77e6e4a9e8ad017906e24e34f0b0c361a2473/pytest_asyncio-1.4.0.tar.gz", hash = "sha256:c6c0d2259945122819f171a32ecea2c349ead889ee28176caaf492143424be42", size = 58514, upload-time = "2026-05-26T09:56:04.083Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/03/e2/08a497ef684b88559c9cc5f4ad53a37e7b99e727094a86d6ea32536d5d3c/pytest_asyncio-1.4.0-py3-none-any.whl", hash = "sha256:933ca923a23075a87fb7070c0ec272a6848489824d887c85c812670932835aa1", size = 16930, upload-time = "2026-05-26T09:56:02.576Z" },
+]
+
+[[package]]
+name = "python-pam"
+version = "2.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/86/82/6ec9742f7e9f5f647721baa867f965c43cc40bd6ed83c17a1c4713967065/python_pam-2.1.1.tar.gz", hash = "sha256:d5bf50bd619a7d93514149a34aa4e4f9f174c90b38ec9657054f6a2017f65bb5", size = 13232, upload-time = "2026-10-28T01:40:59.357Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6f/82/9df925abb0b6c8d7853c480d302d05f6c0a5cb6adccb95067ecae1436bb6/python_pam-2.1.1-py3-none-any.whl", hash = "sha256:4f85666ebb69ecdf4c2cdcc648e781d3ee0ec60f7048483e160e585a66ab914e", size = 13121, upload-time = "2026-10-28T01:40:58.297Z" },
 ]
 
 [[package]]

@@ -718,3 +718,92 @@ async def test_request_stop_instance_returns_ok_false_when_not_connected() -> No
         "host-unknown", workspace_path="/opt/ws/myredmine", timeout=1.0
     )
     assert result.ok is False
+
+
+# ---- プラグインの反映（1G-DESIGN-plugin-management.md 7.4節・7.5節） ----
+
+
+async def _send_and_resolve(hub: AgentHub, ws: Mock, coro) -> tuple[dict, object]:  # noqa: ANN001
+    task = asyncio.ensure_future(coro)
+    await asyncio.sleep(0)
+    assert ws.send_json.await_count == 1
+    sent = ws.send_json.await_args.args[0]
+    hub.resolve(sent["request_id"], ok=True, data={"accepted": True})
+    result = await asyncio.wait_for(task, timeout=1.0)
+    return sent, result
+
+
+async def test_request_plugin_reflect_preflight_sends_expected_message() -> None:
+    """[OPB-REQ-F0815]"""
+    hub = AgentHub()
+    ws = make_fake_websocket()
+    hub.register("host-a", ws)
+    sent, result = await _send_and_resolve(
+        hub, ws, hub.request_plugin_reflect_preflight("host-a", workspace_path="/opt/ws/foo", timeout=5.0)
+    )
+    assert sent["type"] == "plugin_reflect_preflight_request"
+    assert sent["workspace_path"] == "/opt/ws/foo"
+    assert result.ok is True
+
+
+async def test_request_plugin_reflect_start_sends_expected_message() -> None:
+    """[OPB-REQ-F0811, F0812, F0819]"""
+    hub = AgentHub()
+    ws = make_fake_websocket()
+    hub.register("host-a", ws)
+    reservations = [{"kind": "delete", "name": "bar", "url": None, "ref": None}]
+    sent, result = await _send_and_resolve(
+        hub,
+        ws,
+        hub.request_plugin_reflect_start(
+            "host-a",
+            workspace_path="/opt/ws/foo",
+            display_name="foo",
+            host_id="host-a",
+            reservations=reservations,
+            was_running=True,
+            force_discard_backup=False,
+            timeout=5.0,
+        ),
+    )
+    assert sent["type"] == "plugin_reflect_start_request"
+    assert sent["workspace_path"] == "/opt/ws/foo"
+    assert sent["display_name"] == "foo"
+    assert sent["host_id"] == "host-a"
+    assert sent["reservations"] == reservations
+    assert sent["was_running"] is True
+    assert sent["force_discard_backup"] is False
+    assert result.data == {"accepted": True}
+
+
+@pytest.mark.parametrize(
+    ("method", "message_type"),
+    [
+        ("request_plugin_reflect_status", "plugin_reflect_status_request"),
+        ("request_plugin_reflect_cancel", "plugin_reflect_cancel_request"),
+    ],
+)
+async def test_request_plugin_reflect_status_and_cancel_send_expected_message(
+    method: str, message_type: str
+) -> None:
+    """[OPB-REQ-F0812, F0814]"""
+    hub = AgentHub()
+    ws = make_fake_websocket()
+    hub.register("host-a", ws)
+    sent, result = await _send_and_resolve(hub, ws, getattr(hub, method)("host-a", timeout=5.0))
+    assert sent["type"] == message_type
+    assert result.ok is True
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda hub: hub.request_plugin_reflect_preflight("host-x", workspace_path="/w", timeout=1.0),
+        lambda hub: hub.request_plugin_reflect_status("host-x", timeout=1.0),
+        lambda hub: hub.request_plugin_reflect_cancel("host-x", timeout=1.0),
+    ],
+)
+async def test_request_plugin_reflect_returns_ok_false_when_not_connected(call) -> None:  # noqa: ANN001
+    """[OPB-REQ-F0815] 異常系: 未接続ならok=False"""
+    result = await call(AgentHub())
+    assert result.ok is False

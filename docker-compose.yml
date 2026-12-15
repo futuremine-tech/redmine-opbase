@@ -1,6 +1,16 @@
 services:
   app:
-    build: ./app
+    build:
+      context: ./app
+      # ホストOS側のプロキシ関連の環境変数をビルド時にも利用する。値を持たない形式にして、
+      # ホスト側で未設定の変数は空文字として渡らないようにする
+      args:
+        - HTTP_PROXY
+        - HTTPS_PROXY
+        - http_proxy
+        - https_proxy
+        - NO_PROXY
+        - no_proxy
     env_file:
       - opbase.cnf
     ports:
@@ -12,6 +22,10 @@ services:
       - ./prometheus/blackbox-targets:/prometheus-blackbox-targets
       - ./opbase-event-ignore-patterns.yml:/opbase-event-ignore-patterns.yml:ro
       - ./grafana/dashboards:/opbase-grafana-dashboards
+      # ログイン判定を委譲する認証コンポーネント（opbase-auth、ホストのsystemdサービス）の
+      # 待ち受けソケット。サービスの再起動でソケットが作り直されても見えるよう、ファイル
+      # ではなくディレクトリごとマウントする
+      - /run/opbase-auth:/run/opbase-auth
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:

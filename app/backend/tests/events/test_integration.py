@@ -54,7 +54,6 @@ def make_entry(host_id: str = "host-a", instance_key: str = "primary") -> Target
         workspace_path=f"/opt/redmine-workspaces/{instance_key}",
         url="https://already.example.com",
         image="futuremine/redmine:6.0.3",
-        auth_delegation=None,
         file_path=Path(f"/opbase-targets.d/{instance_key}.yml"),
     )
 

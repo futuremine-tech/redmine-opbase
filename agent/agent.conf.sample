@@ -48,3 +48,10 @@ OPBASE_AGENT_SHARED_SECRET=
 # 公開パスの重複を検出する。OPBASE_AGENT_APACHE_PUBLISH_DIR設定時のみ使用する。
 # 未設定時はRHEL系（httpd）向けの既定値を使う。
 # OPBASE_AGENT_APACHE_INCLUDES_CMD=apachectl -t -D DUMP_INCLUDES
+
+# [任意] プラグイン管理: 反映前のバックアップ（DBのデータ・プラグイン構成）の保管領域
+# （OPB-REQ-F0816）。システム全体で1世代分のみを置く固定の領域で、agentの起動時に無ければ
+# 権限0700で作成する。絶対パス必須（相対パスを指定するとagent起動時に失敗する）。DBボリュームの
+# 使用量とプラグイン構成の合計に余裕分（1GiB）を加えた空き容量が必要。
+# 未設定時は /var/lib/opbase-agent/backup を使う。
+# OPBASE_AGENT_BACKUP_DIR=/var/lib/opbase-agent/backup

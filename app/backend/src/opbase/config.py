@@ -1,9 +1,6 @@
 """ConfigLoader: 環境変数の読み込み・検証 (20-DESIGN-INTERNAL.md参照)
 
-primary登録必須（旧OPB-REQ-F0001）の検証は TargetRegistry#validate 側へ移った
-（tests/test_target_registry.py参照）ため、本モジュールは master/sub の接続先URLを
-持たない。代わりにopbase-agentとのWebSocket認証に必須の OPBASE_AGENT_SHARED_SECRET を
-読み込む。
+opbase-agentとのWebSocket認証に必須の OPBASE_AGENT_SHARED_SECRET を読み込む。
 
 運用イベント監視機能（20-DESIGN-INTERNAL.md「内部設計（追加5）」）拡張分: イベント保持期間・
 監視対象プロセス・CPU/メモリ/ディスクしきい値・critical通知用SMTP設定を追加で読み込む

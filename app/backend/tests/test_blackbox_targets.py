@@ -4,10 +4,10 @@
 
     def write_file_sd(entries: list[TargetEntry], output_path: Path) -> None: ...
 
-各エントリの`registry.resolve_auth_url(entry)`を集め、Prometheusの`file_sd_configs`用
+各エントリの`registry.resolve_url(entry)`を集め、Prometheusの`file_sd_configs`用
 ターゲットファイル形式`[{"targets": [...]}]`を`output_path`へJSONとして書き出す。
-`resolve_auth_url`が`None`を返すエントリ（`url`欠落。通常`validate()`済みのため発生しない）は
-対象から除外する。URL解決ロジックは`registry.resolve_auth_url`を再利用し、本モジュールで
+`resolve_url`が`None`を返すエントリ（`url`欠落。通常`validate()`済みのため発生しない）は
+対象から除外する。URL解決ロジックは`registry.resolve_url`を再利用し、本モジュールで
 URL変換ロジックを重複実装しないこと
 （20-DESIGN-INTERNAL.md「実装エージェントへの申し送り（追加分）」参照）。
 
@@ -31,13 +31,12 @@ def make_entry(*, url: str, file_stem: str) -> TargetEntry:
         url=url,
         image=None,
         target_image_tag=None,
-        auth_delegation=None,
         file_path=Path(f"/opbase-targets.d/{file_stem}.yml"),
     )
 
 
 def test_write_file_sd_writes_resolved_urls(tmp_path: Path) -> None:
-    """エントリ一覧からresolve_auth_url解決後のURL（=entry.url）を集めたfile_sd形式JSONを
+    """エントリ一覧からresolve_url解決後のURL（=entry.url）を集めたfile_sd形式JSONを
     書き出す（2026-09-01、`locality`廃止に伴い変換なし、`16-DESIGN-locality-removal.md`参照）"""
     entry = make_entry(url="https://remote.example.com/redmine", file_stem="remote1")
     output_path = tmp_path / "opbase-targets.json"

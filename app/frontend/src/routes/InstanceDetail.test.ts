@@ -310,7 +310,8 @@ describe("InstanceDetail", () => {
       if (options?.method === "POST") {
         return { ok: true, status: 200, json: async () => ({ ok: true, message: "停止しました", detail: null }) };
       }
-      getCallCount += 1;
+      // 詳細（GET /api/targets/{id}）の取得だけを数える（予約件数の取得は含めない）
+      if (String(url) === "/opbase/api/targets/primary") getCallCount += 1;
       return { ok: true, status: 200, json: async () => fullDetail };
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -345,5 +346,177 @@ describe("InstanceDetail", () => {
 
     await fireEvent.click(screen.getByTestId("operation-detail-toggle"));
     expect(screen.getByTestId("operation-detail")).toHaveTextContent("docker compose stop failed: timeout");
+  });
+});
+
+// プラグイン管理（1G-DESIGN-plugin-management.md 2.1節・6.4節・8節、STEP4実装の仕様）:
+//   - 見出しの下にタブ（role="tab"）「概要」「プラグイン管理」。既定は概要。各タブの中身は
+//     role="tabpanel"（タブ名でラベル付け）。プラグイン管理タブではPluginManagerを表示する
+//   - マウント時に GET /api/targets/{id}/plugin-reservations も取得し、予約があれば
+//     プラグイン管理タブに「予約 N件」のバッジ、表示中のインスタンスの反映ジョブが実行中なら
+//     「反映中」のバッジを付ける
+//   - 概要タブの導入済みプラグイン欄に「プラグイン管理へ →」を置き、押すとタブを切り替える
+//   - 表示中のインスタンスの反映ジョブが実行中（pluginReflect.status==="running"かつtarget_id一致）
+//     の間は、起動・停止ボタンを無効化し「プラグインの反映中のため、起動・停止はできません」と表示する
+//   - 導入済みプラグインのsourceは`https://`で始まる場合だけリンクにする（`javascript:`等をリンクにしない）
+describe("InstanceDetail: プラグイン管理", () => {
+  function stubRoutes(detailBody: unknown, reservationsBody: unknown = { reservations: [] }) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        const body = url.endsWith("/plugin-reservations") ? reservationsBody : detailBody;
+        return { ok: true, status: 200, json: async () => body };
+      }),
+    );
+  }
+
+  afterEach(async () => {
+    const { operations } = await import("../stores/backgroundOperations");
+    operations.set({});
+  });
+
+  async function setReflect(job: Record<string, unknown>) {
+    const { operations } = await import("../stores/backgroundOperations");
+    operations.set({ plugin_reflect: job } as never);
+  }
+
+  it("OPB-REQ-F0810: 概要・プラグイン管理のタブを持ち、既定は概要", async () => {
+    stubRoutes(fullDetail);
+    render(InstanceDetail, { targetId: "primary" });
+
+    const overviewTab = await screen.findByRole("tab", { name: /概要/ });
+    const pluginTab = screen.getByRole("tab", { name: /プラグイン管理/ });
+    expect(overviewTab).toHaveAttribute("aria-selected", "true");
+    expect(pluginTab).toHaveAttribute("aria-selected", "false");
+    expect(await screen.findByTestId("stop-button")).toBeInTheDocument();
+  });
+
+  it("OPB-REQ-F0810: プラグイン管理タブへ切り替えると、概要の内容を隠してプラグイン管理を表示する", async () => {
+    stubRoutes(fullDetail);
+    render(InstanceDetail, { targetId: "primary" });
+
+    await fireEvent.click(await screen.findByRole("tab", { name: /プラグイン管理/ }));
+
+    expect(screen.getByRole("tab", { name: /プラグイン管理/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel", { name: /プラグイン管理/ })).toBeInTheDocument();
+    expect(screen.queryByTestId("stop-button")).not.toBeInTheDocument();
+  });
+
+  it("OPB-REQ-F0810: 概要の「プラグイン管理へ →」でタブを切り替える", async () => {
+    stubRoutes(fullDetail);
+    render(InstanceDetail, { targetId: "primary" });
+
+    await fireEvent.click(await screen.findByRole("button", { name: "プラグイン管理へ →" }));
+
+    expect(screen.getByRole("tab", { name: /プラグイン管理/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("OPB-REQ-F0810: 予約があればプラグイン管理タブに「予約 N件」のバッジを付ける", async () => {
+    stubRoutes(fullDetail, {
+      reservations: [
+        { kind: "delete", name: "redmineup_tags", url: null, ref: null },
+        { kind: "add", name: "foo", url: "https://example.com/foo.git", ref: null },
+      ],
+    });
+    render(InstanceDetail, { targetId: "primary" });
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /プラグイン管理/ })).toHaveTextContent("予約 2件"),
+    );
+    expect(vi.mocked(fetch).mock.calls.map(([u]) => String(u))).toContain(
+      "/opbase/api/targets/primary/plugin-reservations",
+    );
+  });
+
+  it("OPB-REQ-F0811境界値: Redmineが停止しDBだけが動いている場合、反映の確認ダイアログは停止中として案内する", async () => {
+    stubRoutes(
+      {
+        ...fullDetail,
+        redmine_container: { name: "primary-redmine-1", state: "stopped" },
+        db_container: { name: "primary-db-1", state: "running" },
+      },
+      { reservations: [{ kind: "delete", name: "redmineup_tags", url: null, ref: null }] },
+    );
+    render(InstanceDetail, { targetId: "primary" });
+    await fireEvent.click(await screen.findByRole("tab", { name: /プラグイン管理/ }));
+    await screen.findAllByTestId("reservation");
+    await fireEvent.click(screen.getByRole("button", { name: "反映" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("このインスタンスは停止中です。反映が成功しても停止したままです。");
+  });
+
+  it("OPB-REQ-F0811: Redmineが動いていれば、反映の確認ダイアログは稼働中として案内する", async () => {
+    stubRoutes(fullDetail, {
+      reservations: [{ kind: "delete", name: "redmineup_tags", url: null, ref: null }],
+    });
+    render(InstanceDetail, { targetId: "primary" });
+    await fireEvent.click(await screen.findByRole("tab", { name: /プラグイン管理/ }));
+    await screen.findAllByTestId("reservation");
+    await fireEvent.click(screen.getByRole("button", { name: "反映" }));
+
+    expect(screen.getByRole("dialog")).toHaveTextContent("このインスタンスは稼働中です");
+  });
+
+  it("OPB-REQ-F0812: 表示中のインスタンスの反映が実行中ならタブに「反映中」のバッジを付ける", async () => {
+    await setReflect({ status: "running", target_id: "primary", steps: [] });
+    stubRoutes(fullDetail);
+    render(InstanceDetail, { targetId: "primary" });
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /プラグイン管理/ })).toHaveTextContent("反映中"),
+    );
+  });
+
+  it("OPB-REQ-F0813: 反映の実行中は起動・停止ボタンを無効化し、理由を表示する", async () => {
+    await setReflect({ status: "running", target_id: "primary", steps: [] });
+    stubRoutes(fullDetail);
+    render(InstanceDetail, { targetId: "primary" });
+
+    expect(await screen.findByTestId("stop-button")).toBeDisabled();
+    expect(screen.getByText("プラグインの反映中のため、起動・停止はできません")).toBeInTheDocument();
+  });
+
+  it("OPB-REQ-F0813: 停止中に見えても、反映の実行中は「起動」を押せない", async () => {
+    await setReflect({ status: "running", target_id: "primary", steps: [] });
+    stubRoutes({
+      ...fullDetail,
+      redmine_container: { name: "primary-redmine-1", state: "stopped" },
+      db_container: { name: "primary-db-1", state: "stopped" },
+    });
+    render(InstanceDetail, { targetId: "primary" });
+
+    expect(await screen.findByTestId("start-button")).toBeDisabled();
+  });
+
+  it("OPB-REQ-F0813: 他のインスタンスの反映中や、反映の終了後は起動・停止できる", async () => {
+    await setReflect({ status: "running", target_id: "other", steps: [] });
+    stubRoutes(fullDetail);
+    const { unmount } = render(InstanceDetail, { targetId: "primary" });
+    expect(await screen.findByTestId("stop-button")).toBeEnabled();
+    unmount();
+
+    await setReflect({ status: "failed", target_id: "primary", steps: [] });
+    render(InstanceDetail, { targetId: "primary" });
+    expect(await screen.findByTestId("stop-button")).toBeEnabled();
+    expect(screen.getByRole("tab", { name: /プラグイン管理/ })).toBeInTheDocument();
+  });
+
+  it("OPB-REQ-F0801: sourceがhttps://で始まらない場合はリンクにしない", async () => {
+    stubRoutes({
+      ...fullDetail,
+      plugins: [
+        { name: "evil", source: "javascript:alert(1)", ref: null },
+        { name: "plain", source: "http://example.com/plain.git", ref: null },
+      ],
+    });
+    render(InstanceDetail, { targetId: "primary" });
+
+    expect(await screen.findByText("javascript:alert(1)")).toBeInTheDocument();
+    expect(screen.getByText("http://example.com/plain.git")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "javascript:alert(1)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "http://example.com/plain.git" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /概要/ })).toBeInTheDocument();
   });
 });

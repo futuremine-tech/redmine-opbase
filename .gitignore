@@ -22,6 +22,11 @@
 # 自動生成、Grafana用）
 /grafana/dashboards/host-metrics.json
 
+# 利用者が配置する独自CA証明書（社内プロキシ等のTLSインスペクション環境向け。ディレクトリを
+# 保つ.gitkeepは管理する）
+/app/extra-ca-certs/*.crt
+/app/extra-ca-certs/*.pem
+
 # Python (backend)
 app/backend/**/__pycache__/
 app/backend/**/*.pyc
@@ -35,6 +40,12 @@ agent/**/*.pyc
 agent/.pytest_cache/
 agent/**/*.egg-info/
 agent/.venv/
+
+# Python (opbase-tools)
+tools/**/__pycache__/
+tools/**/*.pyc
+tools/.pytest_cache/
+tools/.venv/
 
 # Node / Svelte (frontend)
 app/frontend/node_modules/

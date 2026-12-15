@@ -1,0 +1,7 @@
+# opbase-auth（opbaseへのログイン用の認証コンポーネント）の設定ファイル
+# 配置先: /etc/opbase-agent/auth.conf
+# 変更後は `systemctl restart opbase-auth` を実行してください。
+
+# opbaseへのログインを許可するLinuxグループ（省略時・空の場合は opbase-admin）。
+# 許可するアカウントはこのグループに追加してください（例: usermod -aG opbase-admin <ユーザー名>）。
+OPBASE_AUTH_ALLOWED_GROUP=opbase-admin

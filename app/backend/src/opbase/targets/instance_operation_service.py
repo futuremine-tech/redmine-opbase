@@ -30,6 +30,18 @@ class InstanceOperationService:
     def __init__(self) -> None:
         self._locked: set[str] = set()
 
+    def acquire(self, target_id: str) -> None:
+        """プラグインの反映（1G-DESIGN-plugin-management.md 5.2節）が、ジョブの実行中に
+        外部から排他を保持するために使う。_lockedに無ければ追加し、あれば
+        OperationConflictErrorを送出する（awaitを挟まない）"""
+        if target_id in self._locked:
+            raise OperationConflictError(target_id)
+        self._locked.add(target_id)
+
+    def release(self, target_id: str) -> None:
+        """_lockedから取り除く（無ければ何もしない）"""
+        self._locked.discard(target_id)
+
     async def start(
         self, entry: TargetEntry, agent_hub: AgentHub, state_cache: StateCacheService
     ) -> dict:

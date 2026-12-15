@@ -19,12 +19,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections import deque
+from pathlib import Path
 
 import websockets
 
-from opbase_agent import apache_publisher, log_reader, metrics, rdc_runner
-from opbase_agent.config import AgentSettings, resolve_hostname
+from opbase_agent import apache_publisher, log_reader, metrics, plugin_input, plugin_reflect, rdc_runner
+from opbase_agent.config import DEFAULT_BACKUP_DIR, AgentSettings, resolve_hostname
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,29 @@ GLOBAL_RDC_CLONE_PATH = "/opt/opbase-agent/rdc-clone"
 #: workspace_pathをキーにした複数ジョブ管理は行わず、システム全体で1件のみ保持する
 #: （backend側ProvisioningServiceの単一ジョブ制約とあわせる）。
 _current_job: dict | None = None
+
+#: 実行中/直近のプラグインの反映ジョブ（1G-DESIGN-plugin-management.md 7.5節）。
+#: システム全体で1件のみ保持する。
+_current_reflect_job: "plugin_reflect.PluginReflectJob | None" = None
+
+#: _current_reflect_jobの失敗をopbase-failure.logへ追記済みか（1回だけ追記するため）
+_reflect_failure_logged = False
+
+#: バックグラウンドで実行中の反映ジョブのタスク（ガベージコレクションで消えないよう保持する）
+_reflect_tasks: set[asyncio.Task] = set()
+
+#: opbaseからの状態の問い合わせがこの秒数途絶えたら、反映を中止する（1G-DESIGN 4.7節）
+_SUPERVISION_TIMEOUT_SECONDS = 600.0
+#: 上記の経過を確かめる間隔
+_SUPERVISION_CHECK_INTERVAL_SECONDS = 30.0
+#: plugin_reflect_status_requestを最後に受け取った時刻（time.monotonic()）
+_last_reflect_status_at = 0.0
+
+#: 打ち切りの理由（終了時のmessageの先頭、opbase-failure.logへの記録）
+_SUPERVISION_CANCEL_REASON = "opbaseからの状態の確認が10分間途絶えたため、反映を中止しました。"
+
+#: プラグインの反映で使う、グローバルRDCクローンの実行ファイル
+GLOBAL_RDC_BIN = f"{GLOBAL_RDC_CLONE_PATH}/bin/redmine-docker-workspace"
 
 
 async def connect_once(settings: AgentSettings) -> None:
@@ -87,6 +112,8 @@ async def connect_once(settings: AgentSettings) -> None:
                     await _reply_start_instance(websocket, data)
                 elif data.get("type") == "stop_instance_request":
                     await _reply_stop_instance(websocket, data)
+                elif data.get("type") in _PLUGIN_REFLECT_REQUESTS:
+                    await _reply_plugin_reflect(websocket, data, settings)
         finally:
             logger.info("opbase-agent: disconnected from %s", settings.opbase_url)
 
@@ -170,6 +197,27 @@ async def _reply_preflight_check(websocket, data: dict, settings: AgentSettings)
     await websocket.send(json.dumps(reply))
 
 
+#: 反映ジョブの実行中に拒否する要求の理由（1G-DESIGN-plugin-management.md 4.7節）
+_REFLECT_RUNNING_CREATE_ERROR = "プラグインの反映が実行中です"
+_REFLECT_RUNNING_OPERATION_ERROR = "プラグインの反映が実行中のため、起動・停止はできません"
+
+
+def _running_reflect_job() -> "plugin_reflect.PluginReflectJob | None":
+    """実行中（status=running）の反映ジョブ。無ければNone"""
+    job = _current_reflect_job
+    if job is not None and job.status_dict().get("status") == "running":
+        return job
+    return None
+
+
+def _is_reflecting_workspace(workspace_path: object) -> bool:
+    """反映中のワークスペースへの要求か（backendの排他が外れた後の防御、4.7節）"""
+    job = _running_reflect_job()
+    if job is None or not isinstance(workspace_path, str) or not workspace_path:
+        return False
+    return Path(workspace_path) == Path(str(job.workspace_path))
+
+
 async def _reply_create_instance(websocket, data: dict) -> None:
     """OPB-REQ-F0703: type=create_instance_request受信でrun_autoを呼び、autoの完了を
     待たず即座にaccepted=trueで返信する（非ブロッキング。他のメッセージ処理を止めない
@@ -177,6 +225,14 @@ async def _reply_create_instance(websocket, data: dict) -> None:
     global _current_job
     request_id = data.get("request_id")
     workspace_path = data.get("workspace_path")
+    if _running_reflect_job() is not None:
+        await websocket.send(json.dumps({
+            "type": "create_instance_result",
+            "request_id": request_id,
+            "ok": False,
+            "error": _REFLECT_RUNNING_CREATE_ERROR,
+        }))
+        return
     try:
         process, output_tail = await rdc_runner.run_auto(
             GLOBAL_RDC_CLONE_PATH,
@@ -390,6 +446,14 @@ async def _reply_start_instance(websocket, data: dict) -> None:
     （1F-DESIGN-instance-operations.md参照）。"""
     request_id = data.get("request_id")
     workspace_path = data.get("workspace_path")
+    if _is_reflecting_workspace(workspace_path):
+        await websocket.send(json.dumps({
+            "type": "start_instance_result",
+            "request_id": request_id,
+            "ok": False,
+            "error": _REFLECT_RUNNING_OPERATION_ERROR,
+        }))
+        return
     try:
         rdc_runner.start_containers(workspace_path)
         reply = {
@@ -423,6 +487,14 @@ async def _reply_stop_instance(websocket, data: dict) -> None:
     （1F-DESIGN-instance-operations.md参照）。"""
     request_id = data.get("request_id")
     workspace_path = data.get("workspace_path")
+    if _is_reflecting_workspace(workspace_path):
+        await websocket.send(json.dumps({
+            "type": "stop_instance_result",
+            "request_id": request_id,
+            "ok": False,
+            "error": _REFLECT_RUNNING_OPERATION_ERROR,
+        }))
+        return
     try:
         rdc_runner.stop_containers(workspace_path)
         reply = {
@@ -579,6 +651,141 @@ async def _reply_instance_detail(websocket, data: dict, settings: AgentSettings)
     await websocket.send(json.dumps(reply))
 
 
+_PLUGIN_REFLECT_REQUESTS = (
+    "plugin_reflect_preflight_request",
+    "plugin_reflect_start_request",
+    "plugin_reflect_status_request",
+    "plugin_reflect_cancel_request",
+)
+
+
+async def _reply_plugin_reflect(websocket, data: dict, settings: AgentSettings) -> None:
+    """OPB-REQ-F0811〜F0820: プラグインの反映の4種の要求（1G-DESIGN-plugin-management.md
+    7.5節）。"""
+    request_id = data.get("request_id")
+    request_type = data["type"]
+    result_type = request_type.removesuffix("_request") + "_result"
+    handlers = {
+        "plugin_reflect_preflight_request": _plugin_reflect_preflight,
+        "plugin_reflect_start_request": _plugin_reflect_start,
+        "plugin_reflect_status_request": _plugin_reflect_status,
+        "plugin_reflect_cancel_request": _plugin_reflect_cancel,
+    }
+    try:
+        result_data = await handlers[request_type](data, settings)
+        reply = {"type": result_type, "request_id": request_id, "ok": True, "data": result_data}
+    except Exception as exc:  # noqa: BLE001 - agent側エラーとしてopbaseへ返す
+        reply = {"type": result_type, "request_id": request_id, "ok": False, "error": str(exc)}
+    await websocket.send(json.dumps(reply))
+
+
+def _backup_dir(settings: AgentSettings) -> Path:
+    return Path(settings.backup_dir or DEFAULT_BACKUP_DIR)
+
+
+class _ReflectRejected(RuntimeError):
+    """反映の開始要求を受け付けない（入力の再検証の失敗・他のジョブの実行中）"""
+
+
+async def _plugin_reflect_preflight(data: dict, settings: AgentSettings) -> dict:
+    return await plugin_reflect.run_preflight(
+        Path(data["workspace_path"]),
+        backup_dir=_backup_dir(settings),
+        rdc_bin=Path(GLOBAL_RDC_BIN),
+    )
+
+
+async def _plugin_reflect_start(data: dict, settings: AgentSettings) -> dict:
+    global _current_reflect_job, _reflect_failure_logged, _last_reflect_status_at
+    provisioning = _current_job
+    if provisioning is not None and provisioning["process"].returncode is None:
+        raise _ReflectRejected("他の処理（新規作成）が実行中です")
+    if _running_reflect_job() is not None:
+        raise _ReflectRejected("他の処理（プラグインの反映）が実行中です")
+
+    reservations = data.get("reservations")
+    if not isinstance(reservations, list) or not reservations:
+        raise _ReflectRejected("予約がありません")
+    for reservation in reservations:
+        # 1件でも規則に合わなければ何も実行しない（1G-DESIGN-plugin-management.md 6.2節）
+        plugin_input.validate_reservation(reservation)
+
+    backup_dir = _backup_dir(settings)
+    if data.get("force_discard_backup"):
+        await plugin_reflect.BackupSlot(backup_dir).discard()
+
+    job = plugin_reflect.PluginReflectJob(
+        workspace_path=data["workspace_path"],
+        display_name=data.get("display_name") or "",
+        host_id=data.get("host_id") or "",
+        reservations=reservations,
+        was_running=bool(data.get("was_running")),
+        backup_dir=backup_dir,
+        rdc_bin=Path(GLOBAL_RDC_BIN),
+    )
+    _current_reflect_job = job
+    _reflect_failure_logged = False
+    _last_reflect_status_at = time.monotonic()
+    for coro in (job.run(), _reflect_watchdog(job)):
+        task = asyncio.create_task(coro)
+        _reflect_tasks.add(task)
+        task.add_done_callback(_reflect_tasks.discard)
+    return {"accepted": True}
+
+
+async def _plugin_reflect_status(data: dict, settings: AgentSettings) -> dict:
+    global _reflect_failure_logged, _last_reflect_status_at
+    # opbaseが反映を確認している（4.7節の監視の起点を更新する）
+    _last_reflect_status_at = time.monotonic()
+    job = _current_reflect_job
+    if job is None:
+        return {"status": "idle"}
+    status = job.status_dict()
+    if status.get("status") == "failed" and not _reflect_failure_logged:
+        _reflect_failure_logged = True
+        try:
+            rdc_runner.write_failure_log(
+                str(job.workspace_path),
+                operation="plugin_reflect",
+                detail=status.get("detail") or status.get("message") or "",
+            )
+        except Exception:  # noqa: BLE001 - ログの追記の失敗で状態の応答を止めない
+            logger.exception("opbase-agent: failed to write plugin reflect failure log")
+    return status
+
+
+async def _plugin_reflect_cancel(data: dict, settings: AgentSettings) -> dict:
+    job = _current_reflect_job
+    if job is None:
+        return {"accepted": False}
+    return {"accepted": bool(job.request_cancel())}
+
+
+async def _reflect_watchdog(job: "plugin_reflect.PluginReflectJob") -> None:
+    """反映ジョブの実行中、opbaseからの状態の問い合わせが途絶えたら反映を中止する（4.7節）"""
+    while True:
+        if job.status_dict().get("status") != "running":
+            return
+        elapsed = time.monotonic() - _last_reflect_status_at
+        if elapsed >= _SUPERVISION_TIMEOUT_SECONDS:
+            # 復元中は中止を受け付けない（復元は最後まで行われる）ため、記録もしない
+            if job.request_cancel(reason=_SUPERVISION_CANCEL_REASON):
+                logger.warning(
+                    "opbase-agent: plugin reflect cancelled: no status request from opbase for %d seconds",
+                    int(elapsed),
+                )
+                try:
+                    rdc_runner.write_failure_log(
+                        str(job.workspace_path),
+                        operation="plugin_reflect",
+                        detail=_SUPERVISION_CANCEL_REASON,
+                    )
+                except Exception:  # noqa: BLE001 - 記録の失敗で監視を止めない
+                    logger.exception("opbase-agent: failed to write plugin reflect failure log")
+            return
+        await asyncio.sleep(_SUPERVISION_CHECK_INTERVAL_SECONDS)
+
+
 async def run_forever(settings: AgentSettings) -> None:
     """connect_once()を無限リトライする(OPB-REQ-F0604)
 
@@ -586,6 +793,9 @@ async def run_forever(settings: AgentSettings) -> None:
     2倍ずつ)でasyncio.sleepしてから再接続する。接続が確立し正常に終了した場合はバック
     オフを初期値へ戻す。
     """
+    # 停止・再起動の前の反映で残ったコンテナ（migrate等）を、接続の前に片付ける（1G-DESIGN 4.7節）
+    await plugin_reflect.cleanup_residual_job_containers(_backup_dir(settings))
+
     backoff = INITIAL_BACKOFF_SECONDS
     while True:
         connected_ok = False

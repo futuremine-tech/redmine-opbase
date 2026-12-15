@@ -90,3 +90,98 @@ async def test_continued_normal_state_does_not_record(monkeypatch: pytest.Monkey
     await monitoring_error.record_agent_request_outcome("host-a", True, None, store)
 
     record_mock.assert_not_awaited()
+
+
+# ---- 認証コンポーネントの疎通（1I-DESIGN-pam-authentication.md 5.10節、OPB-REQ-F0633） ----
+
+
+async def test_auth_component_unreachable_records_warning_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OPB-REQ-F0633: 正常→異常でwarningを1回だけ記録し、異常の継続中は重複記録しない"""
+    store = make_store()
+    record_mock = AsyncMock()
+    monkeypatch.setattr("opbase.events.monitoring_error.recorder.record", record_mock)
+
+    await monitoring_error.record_auth_component_outcome(False, "connection refused", store)
+    await monitoring_error.record_auth_component_outcome(False, "connection refused", store)
+
+    record_mock.assert_awaited_once()
+    event = record_mock.await_args.args[0]
+    assert event.event_type == EventType.MONITORING_ERROR
+    assert event.severity == Severity.WARNING
+    assert event.host_id is None
+    assert "認証コンポーネント" in event.message
+    assert "connection refused" in event.message
+    store.set_event_state.assert_awaited_with("monitoring:auth-component", {"abnormal": True})
+
+
+async def test_auth_component_recovery_records_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    """OPB-REQ-F0633: 異常→正常で復旧（info）を記録する"""
+    store = make_store({"monitoring:auth-component": {"abnormal": True}})
+    record_mock = AsyncMock()
+    monkeypatch.setattr("opbase.events.monitoring_error.recorder.record", record_mock)
+
+    await monitoring_error.record_auth_component_outcome(True, None, store)
+
+    record_mock.assert_awaited_once()
+    event = record_mock.await_args.args[0]
+    assert event.event_type == EventType.MONITORING_ERROR
+    assert event.severity == Severity.INFO
+    assert "復旧" in event.message
+
+
+async def test_auth_component_continued_normal_does_not_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OPB-REQ-F0633: 正常の継続中は記録しない"""
+    store = make_store()
+    record_mock = AsyncMock()
+    monkeypatch.setattr("opbase.events.monitoring_error.recorder.record", record_mock)
+
+    await monitoring_error.record_auth_component_outcome(True, None, store)
+
+    record_mock.assert_not_awaited()
+
+
+async def test_auth_component_abnormal_persisted_before_restart_is_not_duplicated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OPB-REQ-F0633（境界値）: app再起動前から異常が続いている（状態が保持済み）場合は記録しない"""
+    store = make_store({"monitoring:auth-component": {"abnormal": True}})
+    record_mock = AsyncMock()
+    monkeypatch.setattr("opbase.events.monitoring_error.recorder.record", record_mock)
+
+    await monitoring_error.record_auth_component_outcome(False, "connection refused", store)
+
+    record_mock.assert_not_awaited()
+
+
+async def test_auth_component_state_is_independent_from_agent_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OPB-REQ-F0633: agentホストの監視状態とは別の状態キーで管理する"""
+    store = make_store({"monitoring:host-a": {"abnormal": True}})
+    record_mock = AsyncMock()
+    monkeypatch.setattr("opbase.events.monitoring_error.recorder.record", record_mock)
+
+    await monitoring_error.record_auth_component_outcome(False, "timeout", store)
+
+    record_mock.assert_awaited_once()
+
+
+async def test_auth_component_detail_is_recorded_separately_from_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OPB-REQ-F0633: メッセージには日本語の理由を、詳細欄には例外の内容を記録する"""
+    store = make_store()
+    record_mock = AsyncMock()
+    monkeypatch.setattr("opbase.events.monitoring_error.recorder.record", record_mock)
+
+    await monitoring_error.record_auth_component_outcome(
+        False, "待ち受けが見つかりません", store, detail="ConnectError: [Errno 2] No such file"
+    )
+
+    event = record_mock.await_args.args[0]
+    assert event.message == "認証コンポーネントに接続できません（待ち受けが見つかりません）"
+    assert event.detail == "ConnectError: [Errno 2] No such file"

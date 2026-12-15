@@ -1,12 +1,11 @@
 // stores/session.ts: セッション状態・base path解決・アプリケーションタイトル・
 // セッション切断検知（19-DESIGN-header-and-auth-events.md参照）
-// 対応要件: OPB-REQ-F0401〜OPB-REQ-F0404, OPB-REQ-F0014, OPB-REQ-F0307, OPB-REQ-F0409
+// 対応要件: OPB-REQ-F0401〜OPB-REQ-F0404, OPB-REQ-F0407, OPB-REQ-F0014, OPB-REQ-F0409
 
 import { writable } from "svelte/store";
 
 export interface CurrentUser {
-  username: string;
-  authedBy: string; // OPB-REQ-F0307: 認証代行に使用したインスタンスの表示名
+  username: string; // OPB-REQ-F0407: ログインしたLinuxアカウント名
 }
 
 export const currentUser = writable<CurrentUser | null>(null);
@@ -36,8 +35,8 @@ export async function login(username: string, password: string): Promise<LoginOu
   });
 
   if (response.ok) {
-    const body = (await response.json()) as { username: string; authed_by: string };
-    currentUser.set({ username: body.username, authedBy: body.authed_by });
+    const body = (await response.json()) as { username: string };
+    currentUser.set({ username: body.username });
     return { status: "success" };
   }
 
@@ -65,8 +64,8 @@ export async function restoreSession(): Promise<void> {
     currentUser.set(null);
     return;
   }
-  const body = (await response.json()) as { username: string; authed_by: string };
-  currentUser.set({ username: body.username, authedBy: body.authed_by });
+  const body = (await response.json()) as { username: string };
+  currentUser.set({ username: body.username });
 }
 
 /** OPB-REQ-F0409: セッション切断検知時、ログイン画面へ戻し（currentUser=null、

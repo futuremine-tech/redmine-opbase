@@ -229,7 +229,7 @@ class StateCacheService:
         # サービス状態（blackbox_exporter経由のPrometheusプローブ結果）はagent_hubとは
         # 独立した別経路のため、二重問い合わせ回避の対象外（毎サイクル問い合わせる）。
         probed_service_state = await service_state.query_probe_success(
-            self._prometheus_base_url, registry.resolve_auth_url(entry)
+            self._prometheus_base_url, registry.resolve_url(entry)
         )
 
         new_state = TargetState(

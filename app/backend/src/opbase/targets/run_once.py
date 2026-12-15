@@ -2,9 +2,8 @@
 opbase-targets.d/ の起動時検証スクリプト（`opbase.provision.run_once` と同じ「uvicorn起動前に
 一度だけ同期実行し、失敗時は非ゼロ終了でコンテナ起動を失敗させる」パターンを踏襲する）。
 
-必須項目（表示名・ホスト識別子・所在区分・ワークスペースパス）の欠落、認証委譲フラグ
-primaryの0件/複数件、fallbackの複数件は、理由を明示してapp起動そのものを失敗させる
-（OPB-REQ-F0001, F0004, F0005）。
+必須項目（表示名・ホスト識別子・ワークスペースパス・URL）の欠落は、理由を明示してapp起動
+そのものを失敗させる（OPB-REQ-F0005）。登録が0件の場合は検証を通過する。
 
 URL・稼働イメージ名・バージョンタグの自動取得（enrichment）はここでは行わない。
 `/ws/agent` はuvicorn起動後に初めて待ち受けを開始するため、この時点ではまだどの
@@ -19,7 +18,7 @@ file_sd形式）を生成する（OPB-REQ-F0507）。書き出し先は`app`・`
 された共有ディレクトリ。構造検証が失敗した場合はこの生成を行わない
 （12-DESIGN-instance-list-display-and-service-state.md 7節参照）。
 
-対応要件: OPB-REQ-F0001, OPB-REQ-F0002, OPB-REQ-F0004, OPB-REQ-F0005, OPB-REQ-F0507
+対応要件: OPB-REQ-F0002, OPB-REQ-F0005, OPB-REQ-F0507
 """
 from __future__ import annotations
 

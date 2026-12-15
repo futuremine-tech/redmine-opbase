@@ -3,29 +3,24 @@
 
 `opbase.config` と同じ「クラスを持たずモジュール自体を単位とする」スタイルを踏襲する。
 `load_all` はYAMLの寛容なパースのみを行い、必須項目欠落時もここでは例外を送出しない。
-必須項目検証・primary/fallback件数検証は `validate` に一本化する（責務分離、
-tests/test_target_registry.py 冒頭のインターフェース前提コメント参照）。
+必須項目の検証は `validate` に一本化する（責務分離）。登録が0件でも検証は通過する。
+既存のYAMLに残った廃止済みのキー（`auth_delegation`・`locality`等）は、pydanticの既定の
+動作により無視して読み込む。
 
-`url` の扱い（実装時に訂正、design_log 2026-08-20エントリ参照）: 当初`url`は
-opbase-agentからの自動取得（enrichment）で補完する設計だったが、RDCの`info --json`が返す
-`redmine_bind`はRedmineホスト自身から見たbindアドレス（多くの場合`127.0.0.1`バインド）で
-あり、opbaseコンテナから到達可能なアドレスへ機械的に変換する手段が無いことが実機確認で
-判明した（`host.docker.internal`経由でも、Redmine自体が`127.0.0.1`バインドの場合は
-到達不能）。このため`url`は利用者が**自身のブラウザからそのRedmineへアクセスする際に使う
-URLをそのまま入力する**必須項目へ変更した。`resolve_auth_url()`は`entry.url`をそのまま
-返す（2026-09-01、`locality`廃止に伴い`host.docker.internal`書き換えロジックを削除、
-16-DESIGN-locality-removal.md参照）。
+`url`は利用者が自身のブラウザからそのRedmineへアクセスする際に使うURLをそのまま入力する
+必須項目で、`resolve_url()`はそれをそのまま返す（RDCの`info --json`が返す`redmine_bind`は
+Redmineホスト自身から見たbindアドレスで、opbaseコンテナから到達可能なアドレスへ機械的に
+変換できないため）。
 
 `write_back`はレジストリファイルの利用者記述コメント・キー順序を保持するため、`ruamel.yaml`の
-round-tripモードを使用する（OPB-REQ-F0605、2026-08-23追加。`load_all`は書き込みを行わないため
-`PyYAML`の`safe_load`のままでよい、20-DESIGN-INTERNAL.md「内部設計（追加3）」参照）。
+round-tripモードを使用する（OPB-REQ-F0605。`load_all`は書き込みを行わないため`PyYAML`の
+`safe_load`のままでよい）。
 
-対応要件: OPB-REQ-F0001, OPB-REQ-F0002, OPB-REQ-F0004, OPB-REQ-F0005, OPB-REQ-F0602, OPB-REQ-F0605
+対応要件: OPB-REQ-F0002, OPB-REQ-F0005, OPB-REQ-F0602, OPB-REQ-F0605
 """
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
 
 import yaml
 from pydantic import BaseModel
@@ -36,8 +31,7 @@ _write_back_yaml.preserve_quotes = True
 
 
 class RegistryValidationError(ValueError):
-    """レジストリ検証エラー（必須項目欠落、primary/fallback件数不正）。
-    OPB-REQ-F0001, OPB-REQ-F0004, OPB-REQ-F0005"""
+    """レジストリ検証エラー（必須項目欠落）。OPB-REQ-F0005"""
 
 
 class TargetEntry(BaseModel):
@@ -58,7 +52,6 @@ class TargetEntry(BaseModel):
     target_image_tag: str | None = None
     product: str | None = None
     redmine_version: str | None = None
-    auth_delegation: Literal["primary", "fallback"] | None = None
     file_path: Path | None = None
 
 
@@ -74,8 +67,8 @@ def load_all(dir_path: Path) -> list[TargetEntry]:
 
 
 def validate(entries: list[TargetEntry]) -> None:
-    """OPB-REQ-F0001, F0004, F0005 を検証する。違反時は理由を明示した
-    RegistryValidationError を送出する。"""
+    """OPB-REQ-F0005 を検証する。違反時は理由を明示した RegistryValidationError を
+    送出する。登録0件は正常とする。"""
     for entry in entries:
         missing = [
             field_name
@@ -92,27 +85,6 @@ def validate(entries: list[TargetEntry]) -> None:
                 f"{entry.file_path}: missing required field(s): {', '.join(missing)} "
                 "(OPB-REQ-F0005)"
             )
-
-    primaries = [e for e in entries if e.auth_delegation == "primary"]
-    fallbacks = [e for e in entries if e.auth_delegation == "fallback"]
-
-    if len(primaries) == 0:
-        raise RegistryValidationError(
-            "no entry with auth_delegation='primary' is registered; "
-            "exactly one is required (OPB-REQ-F0001)"
-        )
-    if len(primaries) > 1:
-        raise RegistryValidationError(
-            "multiple entries with auth_delegation='primary' are registered "
-            f"({[str(e.file_path) for e in primaries]}); at most one is allowed "
-            "(OPB-REQ-F0004)"
-        )
-    if len(fallbacks) > 1:
-        raise RegistryValidationError(
-            "multiple entries with auth_delegation='fallback' are registered "
-            f"({[str(e.file_path) for e in fallbacks]}); at most one is allowed "
-            "(OPB-REQ-F0004)"
-        )
 
 
 def write_back(
@@ -157,8 +129,6 @@ def create_entry(
     `targets_dir`配下へ新規YAMLファイルを作成する。ファイル名は`workspace_path`の末尾
     ディレクトリ名から生成する。`image`/`target_image_tag`/`product`/`redmine_version`は
     作成時点では設定せず、既存のenrichment機構が後から自動的に補完する。
-    `auth_delegation`はキー省略ではなく明示的な空値キー（`None`）として書き出す
-    （OPB-REQ-F0707）。
 
     対応要件: OPB-REQ-F0702, F0707
     """
@@ -174,7 +144,6 @@ def create_entry(
     data["target_image_tag"] = None
     data["product"] = None
     data["redmine_version"] = None
-    data["auth_delegation"] = None
 
     with open(file_path, "w", encoding="utf-8") as f:
         _write_back_yaml.dump(data, f)
@@ -197,9 +166,8 @@ def remove_entry(entry: TargetEntry) -> None:
     entry.file_path.unlink()
 
 
-def resolve_auth_url(entry: TargetEntry) -> str | None:
-    """`entry.url`（利用者が自身のブラウザから見た値）をそのまま返す。opbaseコンテナは
-    ブリッジ経由のホストゲートウェイを介さず、ブラウザと同じ経路で外向きに到達できるため
-    変換は不要（実機確認で判明。2026-09-01、`locality`廃止に伴い`host.docker.internal`
-    書き換えロジックを削除、16-DESIGN-locality-removal.md参照）。OPB-REQ-F0301。"""
+def resolve_url(entry: TargetEntry) -> str | None:
+    """`entry.url`（利用者が自身のブラウザから見た値）をそのまま返す。死活監視・
+    ヘルスチェックの接続先に使う。opbaseコンテナはブラウザと同じ経路で外向きに到達できる
+    ため変換は不要。"""
     return entry.url

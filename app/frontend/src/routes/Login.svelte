@@ -1,6 +1,7 @@
 <script lang="ts">
   // Login.svelte: AUTH_UNREACHABLE と AUTH_INVALID で異なるメッセージを表示する
-  // 対応要件: OPB-REQ-F0401, OPB-REQ-F0301, OPB-REQ-F0302, OPB-REQ-F0306, OPB-REQ-F0408
+  // 対応要件: OPB-REQ-F0401, OPB-REQ-F0306, OPB-REQ-F0309, OPB-REQ-F0408
+  // AUTH_INVALIDは、資格情報の誤りとログインの不許可（許可グループ外等）を区別しない
   import { appTitle, login } from "../stores/session";
 
   export let errorCode: "AUTH_INVALID" | "AUTH_UNREACHABLE" | null = null;
@@ -9,7 +10,8 @@
   let password = "";
 
   const messages: Record<"AUTH_INVALID" | "AUTH_UNREACHABLE", string> = {
-    AUTH_INVALID: "ユーザー名またはパスワードが正しくありません",
+    AUTH_INVALID:
+      "ログインできませんでした。ユーザー名・パスワード、またはログインの許可を確認してください",
     AUTH_UNREACHABLE: "認証先に到達できません。しばらくしてから再度お試しください",
   };
 

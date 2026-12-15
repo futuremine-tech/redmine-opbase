@@ -1,0 +1,17 @@
+[Unit]
+Description=opbase-auth (opbaseログイン用PAM認証コンポーネント)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/opt/opbase-agent/venv/bin/python -m opbase_auth
+# /run/opbase-auth はappコンテナへバインドマウントするため、再起動時もディレクトリを残し
+# ソケットのみ作り直す
+RuntimeDirectory=opbase-auth
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

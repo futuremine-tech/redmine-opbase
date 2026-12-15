@@ -1,10 +1,6 @@
-"""結合テスト: アプリ起動時の設定検証・レジストリ検証・provision冪等性
+"""結合テスト: アプリ起動時の設定検証・レジストリ検証・provision冪等性・常駐タスクの起動
 
-レジストリ移行に伴い、primary登録必須（旧OPB-REQ-F0001）はSettings/config.loadではなく
-TargetRegistry#validateの責務になった（tests/test_target_registry.pyのTestValidateクラス参照）。
-本ファイルのF0001系テストはTargetRegistry側の検証に置き換える。
-
-対応要件: OPB-REQ-F0001, OPB-REQ-F0202, OPB-REQ-F0601
+対応要件: OPB-REQ-F0005, OPB-REQ-F0202, OPB-REQ-F0601, OPB-REQ-F0633
 """
 from __future__ import annotations
 
@@ -34,9 +30,8 @@ def test_config_load_fails_without_agent_shared_secret(monkeypatch: pytest.Monke
         config.load()
 
 
-def test_registry_validation_fails_without_primary(tmp_path: Path) -> None:
-    """OPB-REQ-F0001: 認証委譲フラグprimaryのインスタンスが1件も登録されていない場合、
-    起動時に理由を明示して失敗する（レジストリ検証の結合確認）"""
+def test_registry_validation_fails_when_required_field_missing(tmp_path: Path) -> None:
+    """OPB-REQ-F0005: 必須項目を欠いたファイルがある場合、起動時に理由を明示して失敗する"""
     with open(tmp_path / "extra.yml", "w", encoding="utf-8") as f:
         yaml.safe_dump(
             {
@@ -49,6 +44,55 @@ def test_registry_validation_fails_without_primary(tmp_path: Path) -> None:
     entries = load_all(tmp_path)
     with pytest.raises(RegistryValidationError):
         validate(entries)
+
+
+def test_app_starts_without_any_registered_instance(tmp_path: Path) -> None:
+    """OPB-REQ-F0005（境界値）: opbase-targets.d/にRedmineインスタンスが1件も無くても
+    起動でき、ログイン画面（index）を返す"""
+    settings = Settings(relative_url_root=None, agent_shared_secret="secret")
+    app = create_app(settings, targets_dir=str(tmp_path))
+    with TestClient(app) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+
+
+def test_targets_run_once_passes_with_empty_registry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """OPB-REQ-F0005（境界値）: entrypointの起動時検証（targets.run_once）は登録0件でも
+    非ゼロ終了しない"""
+    from opbase.targets import run_once
+
+    monkeypatch.setattr(run_once, "DEFAULT_TARGETS_DIR", str(tmp_path))
+    output = tmp_path / "blackbox.json"
+    monkeypatch.setattr(run_once, "DEFAULT_BLACKBOX_TARGETS_PATH", output)
+
+    run_once.main()
+
+    assert output.read_text(encoding="utf-8") == '[{"targets": []}]'
+
+
+def test_auth_health_monitor_starts_with_lifespan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """OPB-REQ-F0633: lifespan起動時に認証コンポーネントの疎通監視（run_forever）を開始する。
+    サブパス公開（Mount）時も同様"""
+    started = Mock()
+
+    async def fake_run_forever(self) -> None:  # noqa: ARG001
+        started(self)
+
+    monkeypatch.setattr(
+        "opbase.auth.health_monitor.AuthHealthMonitor.run_forever", fake_run_forever
+    )
+
+    settings = Settings(relative_url_root="/opbase", agent_shared_secret="secret")
+    app = create_app(settings, targets_dir=str(tmp_path), auth_socket_path="/tmp/oa-x/auth.sock")
+
+    with TestClient(app):
+        pass
+
+    started.assert_called_once()
 
 
 async def test_provision_run_twice_calls_token_issue_only_once() -> None:
@@ -77,15 +121,14 @@ async def test_provision_run_twice_calls_token_issue_only_once() -> None:
     assert grafana_client.create_service_account_token.call_count == 1
 
 
-def _write_primary_entry(dir_path: Path) -> None:
-    with open(dir_path / "primary.yml", "w", encoding="utf-8") as f:
+def _write_entry(dir_path: Path) -> None:
+    with open(dir_path / "instance.yml", "w", encoding="utf-8") as f:
         yaml.safe_dump(
             {
                 "display_name": "検証用Redmine",
                 "host_id": "redmine-host-1",
                 "workspace_path": "/opt/redmine-workspaces/primary",
                 "url": "https://primary.example.com",
-                "auth_delegation": "primary",
             },
             f,
         )
@@ -100,7 +143,7 @@ def test_state_cache_starts_even_when_relative_url_root_mounts_app(
     （enrichment・稼働状態更新の無期限ループ）が一度も起動しない（実機確認で判明したバグ、
     design_log 2026-08-20エントリ参照）。ここでは、Mountされた場合でもouter_appの
     lifespan起動時にrun_forever()が呼ばれることを確認する。"""
-    _write_primary_entry(tmp_path)
+    _write_entry(tmp_path)
     started = Mock()
 
     async def fake_run_forever(self, interval: float = 30.0) -> None:  # noqa: ARG001
@@ -127,7 +170,7 @@ def test_internal_host_metrics_reachable_at_bare_path_even_with_relative_url_roo
     （`app:8080/internal/host-metrics`）でscrapeする想定のため、公開用サブパス配下だけに
     存在してはならない（サブパス配下にしか無いと、Prometheusのscrapeが常に404になる）。
     サブパスなしのbareパスで到達できることを確認する。"""
-    _write_primary_entry(tmp_path)
+    _write_entry(tmp_path)
 
     settings = Settings(relative_url_root="/opbase", agent_shared_secret="secret")
     app = create_app(settings, targets_dir=str(tmp_path))
@@ -214,3 +257,15 @@ def test_asgi_import_does_not_make_third_party_info_logs_noisy() -> None:
 
     assert "MARKER-THIRD-PARTY-NOISE" not in result.stderr
     assert "MARKER-THIRD-PARTY-NOISE" not in result.stdout
+
+
+def test_plugin_reflect_routes_are_registered(tmp_path: Path) -> None:
+    """[OPB-REQ-F0810] プラグインの予約・反映のルーターがアプリへ登録されている
+    （未ログインで401。未登録なら404になる）"""
+    _write_entry(tmp_path)
+    settings = Settings(relative_url_root="/opbase", agent_shared_secret="secret")
+    app = create_app(settings, targets_dir=str(tmp_path))
+
+    with TestClient(app) as client:
+        assert client.get("/opbase/api/targets/primary/plugin-reservations").status_code == 401
+        assert client.post("/opbase/api/plugin-reflect/cancel").status_code == 401

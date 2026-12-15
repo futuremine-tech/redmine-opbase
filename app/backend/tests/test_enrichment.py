@@ -58,7 +58,6 @@ def make_entry(
         target_image_tag=target_image_tag,
         product=product,
         redmine_version=redmine_version,
-        auth_delegation=None,
         file_path=None,
     )
 

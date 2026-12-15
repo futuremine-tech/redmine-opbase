@@ -2566,3 +2566,152 @@ class TestPollUntilTerminalRegistersOnSuccessOnly:
         await asyncio.wait_for(tasks[0], timeout=1.0)
 
         assert service.current_job().status == ProvisioningStatus.CANCELLED
+
+
+class TestJobSlotSharing:
+    """新規作成とプラグインの反映が共有するJobSlot（1G-DESIGN-plugin-management.md 5.1節・
+    7.4節）。ProvisioningServiceは、run_preflight(g)とstartでこのスロットを使う"""
+
+    _START_KWARGS = dict(
+        host_id="host-a",
+        product="redmine",
+        base_image="library/redmine:6.1.4",
+        relative_url_root="/redmine-foo",
+        include_solidqueue_plugin=False,
+        display_name="新規Redmine",
+        description=None,
+    )
+
+    def _make(self, *, status: str = "running", create_ok: bool = True, targets_dir: Path | None = None):
+        from opbase.targets.job_slot import JobSlot
+
+        agent_hub = TestStart()._make_passing_agent_hub()
+        agent_hub.request_create_instance = AsyncMock(
+            return_value=AgentInfoResult(ok=create_ok, data={"accepted": True}, error=None if create_ok else "boom")
+        )
+        agent_hub.request_provisioning_status = AsyncMock(
+            return_value=AgentInfoResult(ok=True, data={"status": status, "steps": [], "message": None})
+        )
+        agent_hub.request_cancel_instance = AsyncMock(
+            return_value=AgentInfoResult(ok=True, data={"status": "cancelled"})
+        )
+        cache = HostMetricsCache()
+        cache.set(
+            "host-a",
+            dict(_raw_mem(30.0), public_host="a.example.com", workspace_dir="/opt/redmine-workspaces"),
+        )
+        slot = JobSlot()
+        service = ProvisioningService(
+            agent_hub, [], targets_dir or Path("/opt/opbase-targets.d"), cache, job_slot=slot
+        )
+        return service, agent_hub, slot
+
+    def test_mem_pct_threshold_is_public(self) -> None:
+        """[OPB-REQ-F0815] メモリ使用率のしきい値を、反映と共有する公開の定数にする"""
+        from opbase.targets import provisioning_service
+
+        assert provisioning_service.MEM_PCT_THRESHOLD == 60.0
+
+    async def test_preflight_rejected_while_plugin_reflect_holds_slot(self) -> None:
+        """[OPB-REQ-F0813] (g) プラグインの反映の実行中は新規作成の事前チェックをNGにする"""
+        service, agent_hub, slot = self._make()
+        slot.try_acquire("plugin_reflect")
+
+        result = await service.run_preflight("host-a", "/opt/redmine-workspaces/new")
+
+        assert result.ok is False
+        assert result.reasons == ["already_running"]
+
+    async def test_start_rejected_with_shared_message_while_plugin_reflect_runs(self) -> None:
+        """[OPB-REQ-F0813] 反映の実行中に新規作成を開始しようとした場合のメッセージ"""
+        service, agent_hub, slot = self._make()
+        slot.try_acquire("plugin_reflect")
+
+        with pytest.raises(ProvisioningError) as excinfo:
+            await service.start(**self._START_KWARGS)
+
+        assert "他の処理（新規作成またはプラグインの反映）が実行中です" in str(excinfo.value)
+        agent_hub.request_create_instance.assert_not_awaited()
+        assert slot.holder == "plugin_reflect"
+
+    async def test_start_holds_slot_while_running(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """[OPB-REQ-F0701, F0813] 実行中は新規作成がスロットを保持する"""
+        tasks = capture_created_tasks(monkeypatch)
+        service, agent_hub, slot = self._make(status="running")
+        try:
+            await service.start(**self._START_KWARGS)
+            assert slot.holder == "provisioning"
+        finally:
+            for task in tasks:
+                task.cancel()
+
+    async def test_concurrent_start_rejected_while_preflight_is_awaited(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """[OPB-REQ-F0701] 事前チェックのagentへの問い合わせ中に届いた2件目の開始要求を拒否する
+        （awaitを挟んだ二重開始の防止）"""
+        tasks = capture_created_tasks(monkeypatch)
+        service, agent_hub, slot = self._make(status="running")
+        gate = asyncio.Event()
+        passing = agent_hub.request_preflight_check.return_value
+
+        async def _slow_preflight(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            await gate.wait()
+            return passing
+
+        agent_hub.request_preflight_check = AsyncMock(side_effect=_slow_preflight)
+        try:
+            first = asyncio.ensure_future(service.start(**self._START_KWARGS))
+            await asyncio.sleep(0)
+            second = asyncio.ensure_future(service.start(**self._START_KWARGS))
+            await asyncio.sleep(0)
+            gate.set()
+            results = await asyncio.gather(first, second, return_exceptions=True)
+            assert sum(isinstance(r, ProvisioningError) for r in results) == 1
+            agent_hub.request_create_instance.assert_awaited_once()
+        finally:
+            for task in tasks:
+                task.cancel()
+
+    @pytest.mark.parametrize("final", ["succeeded", "failed", "cancelled"])
+    async def test_slot_released_when_job_terminates(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, final: str
+    ) -> None:
+        """[OPB-REQ-F0813] ジョブが終了状態へ移った時点で解放する（結果の確認を待たない）"""
+        tasks = capture_created_tasks(monkeypatch)
+        service, agent_hub, slot = self._make(status=final, targets_dir=tmp_path)
+        try:
+            await service.start(**self._START_KWARGS)
+            for task in tasks:
+                await asyncio.wait_for(task, timeout=2.0)
+            assert slot.holder is None
+        finally:
+            for task in tasks:
+                task.cancel()
+
+    async def test_slot_released_when_create_request_fails(self) -> None:
+        """[OPB-REQ-F0813] agentが作成の開始を拒否した場合は解放する"""
+        service, agent_hub, slot = self._make(create_ok=False)
+        job = await service.start(**self._START_KWARGS)
+        assert job.status == ProvisioningStatus.FAILED
+        assert slot.holder is None
+
+    async def test_slot_released_when_preflight_fails(self) -> None:
+        """[OPB-REQ-F0813] 事前チェックで開始できなかった場合は保持しない"""
+        service, agent_hub, slot = self._make()
+        agent_hub.is_connected = Mock(return_value=False)
+        with pytest.raises(ProvisioningError):
+            await service.start(**self._START_KWARGS)
+        assert slot.holder is None
+
+    async def test_slot_released_on_cancel(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """[OPB-REQ-F0813] 中止で解放する"""
+        tasks = capture_created_tasks(monkeypatch)
+        service, agent_hub, slot = self._make(status="running")
+        try:
+            await service.start(**self._START_KWARGS)
+            await service.cancel()
+            assert slot.holder is None
+        finally:
+            for task in tasks:
+                task.cancel()

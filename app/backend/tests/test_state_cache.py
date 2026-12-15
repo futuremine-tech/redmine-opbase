@@ -51,8 +51,8 @@ design_log参照）だけは例外的に`run_forever`自体を対象にテスト
   （例: `run_cycle_once`の引数で渡す等）を採る場合はテスト側の修正が必要）。
 - `run_cycle_once`は、既存の`agent_hub.request_info`呼び出しに加えて
   `opbase.targets.state_cache.service_state.query_probe_success(prometheus_base_url,
-  registry.resolve_auth_url(entry))`を呼び、結果を`TargetState.service_state`へ格納する
-  （URL解決ロジックの重複実装を避けるため、`resolve_auth_url`経由のURLで問い合わせる想定）。
+  registry.resolve_url(entry))`を呼び、結果を`TargetState.service_state`へ格納する
+  （URL解決ロジックの重複実装を避けるため、`resolve_url`経由のURLで問い合わせる想定）。
 - `result.data["runtime"].get("started_at")`を`TargetState.started_at`へ格納する
   （`runtime_state != "running"`のときは`None`のまま）。
 
@@ -110,7 +110,7 @@ import pytest
 
 from opbase.targets.agent_hub import AgentInfoResult
 from opbase.targets.host_metrics_cache import HostMetricsCache
-from opbase.targets.registry import TargetEntry, resolve_auth_url
+from opbase.targets.registry import TargetEntry, resolve_url
 from opbase.targets.state_cache import StateCacheService
 
 PROMETHEUS_BASE_URL = "http://prometheus:9090"
@@ -140,7 +140,6 @@ def make_entry(
         target_image_tag=target_image_tag,
         product=product,
         redmine_version=redmine_version,
-        auth_delegation=None,
         file_path=__import__("pathlib").Path(f"/opbase-targets.d/{file_stem}.yml"),
     )
 
@@ -377,7 +376,7 @@ async def test_run_cycle_once_reflects_service_state_normal(
 
     assert states[0].service_state == "normal"
     query_probe_success_mock.assert_awaited_once_with(
-        PROMETHEUS_BASE_URL, resolve_auth_url(entry)
+        PROMETHEUS_BASE_URL, resolve_url(entry)
     )
 
 

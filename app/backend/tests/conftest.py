@@ -14,16 +14,6 @@ def load_fixture(name: str) -> dict:
 
 
 @pytest.fixture
-def redmine_admin_response() -> dict:
-    return load_fixture("redmine_users_current_admin.json")
-
-
-@pytest.fixture
-def redmine_non_admin_response() -> dict:
-    return load_fixture("redmine_users_current_non_admin.json")
-
-
-@pytest.fixture
 def grafana_service_account_token_response() -> dict:
     return load_fixture("grafana_service_account_token.json")
 
