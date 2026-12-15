@@ -10,11 +10,12 @@ develop/docs/TEST-MATRIX.md「未カバーの観点」で指摘されていた�
 （develop/docs/20-DESIGN-INTERNAL.md「設計（INTERNAL）」手動確認シナリオ4、実施済み）で担保する。
 
 対応要件: OPB-REQ-F0003, OPB-REQ-F0014, OPB-REQ-F0101, OPB-REQ-F0102, OPB-REQ-F0107,
-OPB-REQ-F0502, OPB-REQ-F0506
+OPB-REQ-F0109, OPB-REQ-F0110, OPB-REQ-F0502, OPB-REQ-F0506, OPB-REQ-F0632
 """
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -100,6 +101,16 @@ def test_compose_app_default_host_binding() -> None:
     assert app["ports"] == ["127.0.0.1:38180:8080"]
 
 
+def test_compose_app_mounts_auth_component_socket_directory() -> None:
+    """OPB-REQ-F0632 正常系（静的裏付け）: 認証コンポーネントの待ち受けソケットを、ファイル
+    ではなくディレクトリごとappへマウントし、backendの既定のソケットパスと一致すること"""
+    from opbase.main import DEFAULT_AUTH_SOCKET_PATH
+
+    app_volumes = _load_compose()["services"]["app"]["volumes"]
+    assert "/run/opbase-auth:/run/opbase-auth" in app_volumes
+    assert str(Path(DEFAULT_AUTH_SOCKET_PATH).parent) == "/run/opbase-auth"
+
+
 def test_compose_declares_persistent_volumes_for_grafana_and_prometheus() -> None:
     """OPB-REQ-F0102 正常系（静的裏付け）: grafana・prometheusそれぞれに専用の永続化ボリュームが
     定義されていること。実際にdocker compose down→upを経て保持されることの確認は、
@@ -125,3 +136,110 @@ def test_prometheus_blackbox_probe_interval() -> None:
     config = _load_prometheus_config()
     jobs = {job["job_name"]: job for job in config["scrape_configs"]}
     assert jobs["blackbox-http"]["scrape_interval"] == "1m"
+
+
+PROXY_BUILD_ARGS = {
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+}
+EXTRA_CA_DIR = REPO_ROOT / "app" / "extra-ca-certs"
+
+
+def _app_build_args() -> list:
+    build = _load_compose()["services"]["app"]["build"]
+    assert isinstance(build, dict), "appのbuildはcontext・argsを持つ形式で定義する"
+    return build["args"]
+
+
+def _dockerfile_stages() -> dict[str, str]:
+    """app/Dockerfileをステージ名（FROM ... AS <名前>）ごとの本文に分割する"""
+    text = (REPO_ROOT / "app" / "Dockerfile").read_text(encoding="utf-8")
+    text = text.replace("\\\n", " ")  # 行継続を1行に連結する
+    stages: dict[str, str] = {}
+    name = None
+    for line in text.splitlines():
+        m = re.match(r"FROM\s+\S+\s+AS\s+(\S+)", line)
+        if m:
+            name = m.group(1)
+            stages[name] = ""
+        elif name is not None:
+            stages[name] += line + "\n"
+    return stages
+
+
+def _run_lines(stage_body: str) -> list[str]:
+    return [ln for ln in stage_body.splitlines() if ln.startswith("RUN ")]
+
+
+def test_compose_app_build_args_pass_through_proxy_variables_without_values() -> None:
+    """OPB-REQ-F0109 正常系: 6つのプロキシ関連変数を、値を持たない形式でビルド引数に定義する
+
+    値なし（`- HTTP_PROXY`）にすることで、ホスト側で未設定の変数が空文字として渡らない。
+    """
+    args = _app_build_args()
+    assert isinstance(args, list)
+    assert all("=" not in a for a in args), "値を固定せず、ホストの環境変数を取り込む形式にする"
+    assert PROXY_BUILD_ARGS <= set(args)
+
+
+def test_compose_app_build_args_define_both_cases_of_every_proxy_variable() -> None:
+    """OPB-REQ-F0109 境界値: 大文字・小文字の両方が、ちょうど6種類定義されている"""
+    assert set(_app_build_args()) == PROXY_BUILD_ARGS
+
+
+def test_extra_ca_certs_directory_exists_in_clean_checkout() -> None:
+    """OPB-REQ-F0110 境界値: 証明書未配置のクローン直後でも、COPY元のディレクトリが存在する
+
+    `.gitkeep`が実在し、かつGit管理対象外でないこと（除外されるとクローン後にディレクトリが
+    存在せず、DockerfileのCOPYが失敗する）。
+    """
+    gitkeep = EXTRA_CA_DIR / ".gitkeep"
+    assert gitkeep.is_file()
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", "app/extra-ca-certs/.gitkeep"],
+        cwd=REPO_ROOT, capture_output=True,
+    ).returncode == 0
+    assert not ignored
+
+
+def test_extra_ca_certs_are_ignored_by_git_except_gitkeep() -> None:
+    """OPB-REQ-F0110 権限違い: 配置した証明書はGit管理対象外で、`.gitkeep`のみ管理対象"""
+    def ignored(path: str) -> bool:
+        r = subprocess.run(
+            ["git", "check-ignore", "-q", path], cwd=REPO_ROOT, capture_output=True
+        )
+        return r.returncode == 0
+
+    assert ignored("app/extra-ca-certs/corp-proxy.crt")
+    assert not ignored("app/extra-ca-certs/.gitkeep")
+
+
+def test_dockerfile_frontend_stage_trusts_extra_ca_only_when_certs_exist() -> None:
+    """OPB-REQ-F0110 正常系: frontend-buildは、証明書が存在する場合のみ`npm ci`でNODE_EXTRA_CA_CERTSを使う"""
+    body = _dockerfile_stages()["frontend-build"]
+    assert "COPY extra-ca-certs/ " in body
+    assert not re.search(r"^ENV\s+NODE_EXTRA_CA_CERTS", body, re.M), "無条件のENVにしない"
+    npm_ci = [ln for ln in _run_lines(body) if "npm ci" in ln]
+    assert len(npm_ci) == 1
+    run = npm_ci[0]
+    assert re.search(r"if ls \S*\*\.crt", run)
+    assert run.index("NODE_EXTRA_CA_CERTS") < run.index("npm ci")
+    # 証明書の取り込みは、npm ciのキャッシュを正しく無効化するためpackage.jsonのCOPYより前
+    assert body.index("COPY extra-ca-certs/ ") < body.index("COPY frontend/package.json")
+
+
+def test_dockerfile_runtime_stage_trusts_extra_ca_for_pip_and_uv() -> None:
+    """OPB-REQ-F0110 正常系: runtimeは、`pip install uv`の前にCAストアを更新し、証明書が存在する場合のみuv syncでSSL_CERT_FILEを使う"""
+    body = _dockerfile_stages()["runtime"]
+    assert "COPY extra-ca-certs/ /usr/local/share/ca-certificates/" in body
+    assert not re.search(r"^ENV\s+SSL_CERT_FILE", body, re.M), "無条件のENVにしない"
+    assert body.index("update-ca-certificates") < body.index("pip install")
+    uv_sync = [ln for ln in _run_lines(body) if "uv sync" in ln]
+    assert len(uv_sync) == 1
+    run = uv_sync[0]
+    assert re.search(r"if ls \S*\*\.crt", run)
+    assert run.index("SSL_CERT_FILE") < run.index("uv sync")

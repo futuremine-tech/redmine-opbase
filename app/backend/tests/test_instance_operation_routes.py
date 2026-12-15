@@ -43,7 +43,6 @@ def make_entry() -> TargetEntry:
         target_image_tag="6.0.3",
         product="redmine",
         redmine_version="6.0.3",
-        auth_delegation="primary",
         file_path=Path("/opbase-targets.d/primary.yml"),
     )
 

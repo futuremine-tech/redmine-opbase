@@ -20,13 +20,19 @@ from enum import Enum
 from pathlib import Path
 
 from opbase.targets import registry
+from opbase.targets.job_slot import JobSlot, JobSlotBusyError
 from opbase.targets.registry import TargetEntry
 
 #: メモリ使用率のしきい値（%）。00-REQUIREMENTS.md 7節「事前チェックのメモリ使用率
 #: しきい値を固定値とするか設定可能にするかは設計フェーズで検討する」が未解決のまま
 #: 実装に至ったため、既存のOPBASE_THRESHOLD_CPU_WARNING_PCT等とは独立の暫定固定値とする
 #: （要再検討）。
-_MEM_PCT_THRESHOLD = 60.0
+MEM_PCT_THRESHOLD = 60.0
+#: 既存の参照のための別名
+_MEM_PCT_THRESHOLD = MEM_PCT_THRESHOLD
+
+#: JobSlot（1G-DESIGN-plugin-management.md 5.1節）での新規作成の種別
+_JOB_KIND = "provisioning"
 
 _POLL_INTERVAL_SECONDS = 5.0
 _PUBLISH_STEP_NAME = "公開設定"  # OPB-REQ-F0712: 公開設定の追加を表すステップ名
@@ -94,7 +100,7 @@ _PREFLIGHT_REASON_MESSAGES: dict[str, str] = {
     "not_connected": "対象ホストのopbase-agentと通信できません",
     "preflight_check_failed": "対象ホストの事前チェックに失敗しました",
     "mem_pct_too_high": "対象ホストのメモリ使用率が高いため作成を開始できません（60%以上）",
-    "already_running": "既に別のインスタンス作成処理が進行中です",
+    "already_running": "他の処理（新規作成またはプラグインの反映）が実行中です",
     # OPB-REQ-F0709(i)（#20）
     "apache_publish_dir_writable": (
         "公開設定の書き込み先ディレクトリに書き込みできません。ホストの権限を確認してください"
@@ -137,7 +143,11 @@ class ProvisioningService:
         entries: list[TargetEntry],
         targets_dir: Path,
         host_metrics_cache,
+        job_slot=None,
     ) -> None:
+        # job_slot: 新規作成とプラグインの反映が共有するJobSlot（1G-DESIGN-plugin-management.md
+        # 5.1節）。渡されない場合（単体での利用）は新規作成専用のスロットを持つ
+        self._job_slot = job_slot if job_slot is not None else JobSlot()
         self._agent_hub = agent_hub
         self._entries = entries
         self._targets_dir = targets_dir
@@ -192,11 +202,17 @@ class ProvisioningService:
         relative_url_rootはOPB-REQ-F0709(i)（#20）で追加。agent側のApache公開パス
         重複検出に使う。
         """
-        reasons: list[str] = []
+        if self._job_slot.holder is not None or (
+            self._job is not None and self._job.status == ProvisioningStatus.RUNNING
+        ):
+            return PreflightResult(ok=False, reasons=["already_running"])
+        return await self._run_host_checks(host_id, workspace_path, relative_url_root=relative_url_root)
 
-        if self._job is not None and self._job.status == ProvisioningStatus.RUNNING:
-            reasons.append("already_running")
-            return PreflightResult(ok=False, reasons=reasons)
+    async def _run_host_checks(
+        self, host_id: str, workspace_path: str, *, relative_url_root: str | None
+    ) -> PreflightResult:
+        """事前チェックのうち(g)以外（ホスト側の確認）。startはJobSlotを取得してから呼ぶ"""
+        reasons: list[str] = []
 
         if not self._agent_hub.is_connected(host_id):
             reasons.append("not_connected")
@@ -250,7 +266,50 @@ class ProvisioningService:
             else f"/unknown/{Path(relative_url_root).name}"
         )
 
-        preflight = await self.run_preflight(
+        # (g) 最初のawaitより前にスロットを取得し、事前チェック中の二重開始を防ぐ（5.1節）
+        if self._job is not None and self._job.status == ProvisioningStatus.RUNNING:
+            raise ProvisioningError(_PREFLIGHT_REASON_MESSAGES["already_running"])
+        try:
+            self._job_slot.try_acquire(_JOB_KIND)
+        except JobSlotBusyError as e:
+            raise ProvisioningError(_PREFLIGHT_REASON_MESSAGES["already_running"]) from e
+        try:
+            return await self._start_holding_slot(
+                host_id=host_id,
+                product=product,
+                base_image=base_image,
+                relative_url_root=relative_url_root,
+                include_solidqueue_plugin=include_solidqueue_plugin,
+                display_name=display_name,
+                description=description,
+                metrics=metrics,
+                workspace_path=workspace_path,
+                public_host=public_host,
+                public_scheme=public_scheme,
+            )
+        except BaseException:
+            self._release_slot()
+            raise
+
+    def _release_slot(self) -> None:
+        self._job_slot.release(_JOB_KIND)
+
+    async def _start_holding_slot(
+        self,
+        *,
+        host_id: str,
+        product: str,
+        base_image: str,
+        relative_url_root: str,
+        include_solidqueue_plugin: bool,
+        display_name: str,
+        description: str | None,
+        metrics: dict,
+        workspace_path: str,
+        public_host: str | None,
+        public_scheme: str,
+    ) -> ProvisioningJob:
+        preflight = await self._run_host_checks(
             host_id, workspace_path, relative_url_root=relative_url_root
         )
         if not preflight.ok:
@@ -292,6 +351,7 @@ class ProvisioningService:
         if not create_result.ok:
             job.status = ProvisioningStatus.FAILED
             job.message = create_result.error
+            self._release_slot()
             return job
 
         # ジョブが返る時点でsteps等を埋めておくため、バックグラウンドタスクを起動する前に
@@ -313,6 +373,7 @@ class ProvisioningService:
             return
         await self._agent_hub.request_cancel_instance(self._job.host_id, self._job.workspace_path)
         self._job.status = ProvisioningStatus.CANCELLED
+        self._release_slot()
 
     async def discard(self) -> None:
         """OPB-REQ-F0706: 稼働中コンテナを停止したうえでワークスペースディレクトリを削除する
@@ -437,12 +498,15 @@ class ProvisioningService:
                 self._job.message = "公開設定は手作業で行う必要があります"
                 self._job.publish_warning = True
             self._job.status = ProvisioningStatus.SUCCEEDED
+            self._release_slot()
             return True
         if status == "failed":
             self._job.status = ProvisioningStatus.FAILED
+            self._release_slot()
             return True
         if status == "cancelled":
             self._job.status = ProvisioningStatus.CANCELLED
+            self._release_slot()
             return True
 
         self._job.status = ProvisioningStatus.RUNNING

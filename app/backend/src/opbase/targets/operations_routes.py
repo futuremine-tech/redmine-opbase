@@ -19,7 +19,9 @@ from fastapi.responses import JSONResponse
 from opbase.auth.routes import SESSION_COOKIE_NAME
 
 
-def create_router(session_store, provisioning_service) -> APIRouter:
+def create_router(session_store, provisioning_service, plugin_reflect_service=None) -> APIRouter:
+    # plugin_reflect_service: プラグインの反映（1G-DESIGN-plugin-management.md 7.4節）。
+    # 省略時（反映を組み込まない構成）はレスポンスに"plugin_reflect"キーを含めない
     router = APIRouter()
 
     def _require_login(request: Request):
@@ -30,6 +32,9 @@ def create_router(session_store, provisioning_service) -> APIRouter:
     async def get_status(request: Request) -> Response:
         if _require_login(request) is None:
             return JSONResponse({"error": "unauthenticated"}, status_code=401)
-        return JSONResponse({"provisioning": provisioning_service.current_job_status_dict()})
+        body = {"provisioning": provisioning_service.current_job_status_dict()}
+        if plugin_reflect_service is not None:
+            body["plugin_reflect"] = plugin_reflect_service.current_job_status_dict()
+        return JSONResponse(body)
 
     return router

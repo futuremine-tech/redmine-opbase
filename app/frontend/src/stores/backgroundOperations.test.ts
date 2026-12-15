@@ -403,3 +403,67 @@ describe("stores/backgroundOperations", () => {
     expect(notifySessionExpired).toHaveBeenCalledOnce();
   });
 });
+
+// プラグインの反映（1G-DESIGN-plugin-management.md 8節）:
+//   - `pluginReflect`: `operations`から`data.plugin_reflect`を取り出す派生store（無ければidle）。
+//     新規作成と異なり、表示の確認（OK・閉じる）はbackendへ伝える（acknowledge）
+//   - `cancelPluginReflect()`: POST /api/plugin-reflect/cancel
+//   - `acknowledgePluginReflect()`: POST /api/plugin-reflect/acknowledge の後、
+//     GET /api/operations/status を1回取り直す（次のポーリングを待たずに表示を戻すため）
+describe("stores/backgroundOperations: pluginReflect", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    operations.set({});
+  });
+
+  it("OPB-REQ-F0812: operationsのplugin_reflectを取り出す", async () => {
+    const { pluginReflect } = await import("./backgroundOperations");
+    const job = {
+      status: "running",
+      target_id: "primary",
+      steps: [{ name: "docker compose build", state: "in_progress", rollback: false }],
+    };
+    operations.set({ provisioning: { status: "idle" }, plugin_reflect: job } as never);
+    expect(get(pluginReflect)).toEqual(job);
+  });
+
+  it("OPB-REQ-F0812: plugin_reflectが無ければidle", async () => {
+    const { pluginReflect } = await import("./backgroundOperations");
+    operations.set({ provisioning: { status: "idle" } });
+    expect(get(pluginReflect)).toEqual({ status: "idle" });
+  });
+
+  it("OPB-REQ-F0814: cancelPluginReflect()はPOST /api/plugin-reflect/cancelを呼ぶ", async () => {
+    const { cancelPluginReflect } = await import("./backgroundOperations");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) }));
+
+    await cancelPluginReflect();
+
+    const [url, options] = vi.mocked(fetch).mock.calls[0];
+    expect(String(url)).toBe("/opbase/api/plugin-reflect/cancel");
+    expect(options).toMatchObject({ method: "POST", credentials: "include" });
+  });
+
+  it("OPB-REQ-F0812: acknowledgePluginReflect()はPOSTの後に状態を取り直し、idleへ戻す", async () => {
+    const { acknowledgePluginReflect, pluginReflect } = await import("./backgroundOperations");
+    operations.set({ plugin_reflect: { status: "succeeded", target_id: "primary" } } as never);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          String(url).endsWith("/api/operations/status")
+            ? { provisioning: { status: "idle" }, plugin_reflect: { status: "idle" } }
+            : {},
+      })),
+    );
+
+    await acknowledgePluginReflect();
+
+    const calls = vi.mocked(fetch).mock.calls.map(([url, options]) => [String(url), options?.method]);
+    expect(calls[0]).toEqual(["/opbase/api/plugin-reflect/acknowledge", "POST"]);
+    expect(calls[1][0]).toBe("/opbase/api/operations/status");
+    expect(get(pluginReflect)).toEqual({ status: "idle" });
+  });
+});

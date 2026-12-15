@@ -3,20 +3,22 @@
 /session-expired（新設、19-DESIGN-header-and-auth-events.md参照）はログイン不要
 （セッション切断の検知自体が目的のため有効なセッションを前提にできない）。
 
-対応要件: OPB-REQ-F0301〜OPB-REQ-F0305, OPB-REQ-F0307, OPB-REQ-F0401, OPB-REQ-F0409
+ログイン・`/me`の応答はユーザー名のみを返す（1I-DESIGN-pam-authentication.md 5.8節）。
+
+対応要件: OPB-REQ-F0303, F0305, F0306, F0309, F0401, F0407, F0409
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
-from opbase.auth.service import RedmineAuthService
+from opbase.auth.service import AuthService
 from opbase.auth.session import SessionStore
 
 SESSION_COOKIE_NAME = "opbase_session"
 
 
-def create_router(auth_service: RedmineAuthService, session_store: SessionStore) -> APIRouter:
+def create_router(auth_service: AuthService, session_store: SessionStore) -> APIRouter:
     router = APIRouter()
 
     @router.post("/api/auth/login")
@@ -27,7 +29,7 @@ def create_router(auth_service: RedmineAuthService, session_store: SessionStore)
         result = await auth_service.login(username, password)
 
         if result.status == "success":
-            response = JSONResponse({"username": username, "authed_by": result.authed_by})
+            response = JSONResponse({"username": username})
             response.set_cookie(
                 SESSION_COOKIE_NAME,
                 result.cookie_value,
@@ -56,13 +58,7 @@ def create_router(auth_service: RedmineAuthService, session_store: SessionStore)
         session = session_store.verify(cookie_value) if cookie_value else None
         if session is None:
             return JSONResponse({"error": "unauthenticated"}, status_code=401)
-        return JSONResponse(
-            {
-                "username": session.username,
-                "source": session.source,
-                "authed_by": session.delegated_display_name,  # OPB-REQ-F0307
-            }
-        )
+        return JSONResponse({"username": session.username})
 
     @router.post("/api/auth/session-expired")
     async def session_expired(request: Request) -> Response:

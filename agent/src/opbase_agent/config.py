@@ -14,6 +14,9 @@ from pathlib import Path
 
 DEFAULT_CONFIG_PATH = Path("/etc/opbase-agent/agent.conf")
 
+#: OPBASE_AGENT_BACKUP_DIRの既定値（1G-DESIGN-plugin-management.md 4.2節）
+DEFAULT_BACKUP_DIR = "/var/lib/opbase-agent/backup"
+
 
 class AgentConfigError(ValueError):
     """agent.confの設定値が不正な場合に送出する例外。OPB-REQ-F0622"""
@@ -37,6 +40,9 @@ class AgentSettings:
     # OPB-REQ-F0623, F0709(i)。
     public_scheme: str = "http"
     apache_includes_cmd: str = "apachectl -t -D DUMP_INCLUDES"
+    # プラグイン管理（1G-DESIGN-plugin-management.md 7.7節）で新設。反映前のバックアップの
+    # 保管領域（システム全体で1世代分）。OPB-REQ-F0816
+    backup_dir: str | None = None
 
 
 def load(path: Path = DEFAULT_CONFIG_PATH) -> AgentSettings:
@@ -70,6 +76,12 @@ def load(path: Path = DEFAULT_CONFIG_PATH) -> AgentSettings:
         values.get("OPBASE_AGENT_APACHE_INCLUDES_CMD") or "apachectl -t -D DUMP_INCLUDES"
     )
 
+    backup_dir = values.get("OPBASE_AGENT_BACKUP_DIR") or DEFAULT_BACKUP_DIR
+    if not backup_dir.startswith("/"):
+        raise AgentConfigError(
+            f"OPBASE_AGENT_BACKUP_DIR must be an absolute path: {backup_dir!r}"
+        )
+
     public_scheme = values.get("OPBASE_AGENT_PUBLIC_SCHEME") or "http"
     if public_scheme not in ("http", "https"):
         raise AgentConfigError(
@@ -87,7 +99,19 @@ def load(path: Path = DEFAULT_CONFIG_PATH) -> AgentSettings:
         apache_reload_cmd=apache_reload_cmd,
         public_scheme=public_scheme,
         apache_includes_cmd=apache_includes_cmd,
+        backup_dir=backup_dir,
     )
+
+
+def ensure_backup_dir(settings: AgentSettings) -> Path:
+    """バックアップの保管領域を、存在しなければ権限0700で作成して返す（起動時に呼ぶ）。
+
+    既存の中身（残存バックアップ）は変更しない。権限は既存の場合も0700に揃える。
+    """
+    backup_dir = Path(settings.backup_dir or DEFAULT_BACKUP_DIR)
+    backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    backup_dir.chmod(0o700)
+    return backup_dir
 
 
 def resolve_hostname(settings: AgentSettings) -> str:

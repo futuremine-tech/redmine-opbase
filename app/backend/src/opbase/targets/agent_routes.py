@@ -62,6 +62,11 @@ def create_router(agent_hub: AgentHub, shared_secret: str) -> APIRouter:
                     "instance_detail_result",
                     "start_instance_result",
                     "stop_instance_result",
+                    # 1G-DESIGN-plugin-management.md 7.4節
+                    "plugin_reflect_preflight_result",
+                    "plugin_reflect_start_result",
+                    "plugin_reflect_status_result",
+                    "plugin_reflect_cancel_result",
                 ):
                     agent_hub.resolve(
                         message.get("request_id"),

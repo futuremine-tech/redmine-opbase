@@ -5,14 +5,17 @@ grafana_base_url / state_path / targets_dir は opbase.cnf 由来の Settings �
 これらの引数を差し替えることで、実grafanaコンテナ・実named volume・実opbase-targets.d/に
 依存せず結合テストできる（20-DESIGN-INTERNAL.md「設計判断」参照）。
 
-`targets_dir` 配下のレジストリは起動時に読み込み・検証する（必須項目欠落・primary/fallback
-件数不正は例外送出、OPB-REQ-F0001, F0004, F0005）。URLが未確定のエントリがあっても、それを
-理由にapp自体の起動を失敗させることはない（OPB-REQ-F0005後段の訂正）。`StateCacheService`は
+`targets_dir` 配下のレジストリは起動時に読み込み・検証する（必須項目欠落は例外送出、
+OPB-REQ-F0005。登録0件でも起動できる）。URLが未確定のエントリがあっても、それを
+理由にapp自体の起動を失敗させることはない。`StateCacheService`は
 FastAPIのlifespan（起動時）にバックグラウンドタスクとして開始し、URL未確定エントリの
 enrichmentリトライと稼働状態キャッシュ更新を無期限に継続する
 （20-DESIGN-INTERNAL.md「決定事項（追加分）」参照）。
 
-対応要件: OPB-REQ-F0103, OPB-REQ-F0104, OPB-REQ-F0503, OPB-REQ-F0601, OPB-REQ-F0602
+ログイン判定は`auth_socket_path`（既定はホストからバインドマウントしたUDS）上の認証
+コンポーネントへ委譲し、その疎通もlifespanで定期確認する（1I-DESIGN-pam-authentication.md）。
+
+対応要件: OPB-REQ-F0005, OPB-REQ-F0308, OPB-REQ-F0633, OPB-REQ-F0103, OPB-REQ-F0104, OPB-REQ-F0503, OPB-REQ-F0601, OPB-REQ-F0602
 """
 from __future__ import annotations
 
@@ -25,7 +28,8 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from opbase.auth.routes import create_router as create_auth_router
-from opbase.auth.service import RedmineAuthService
+from opbase.auth.health_monitor import AuthHealthMonitor
+from opbase.auth.service import AuthService
 from opbase.auth.session import SessionStore
 from opbase.config import Settings
 from opbase.events import grafana_dashboard, retention
@@ -43,7 +47,11 @@ from opbase.targets.host_metrics_cache import HostMetricsCache
 from opbase.targets.host_metrics_routes import create_router as create_host_metrics_router
 from opbase.targets.instance_operation_routes import create_router as create_instance_operation_router
 from opbase.targets.instance_operation_service import InstanceOperationService
+from opbase.targets.job_slot import JobSlot
 from opbase.targets.operations_routes import create_router as create_operations_router
+from opbase.targets.plugin_reflect_routes import create_router as create_plugin_reflect_router
+from opbase.targets.plugin_reflect_service import PluginReflectService
+from opbase.targets.plugin_reservation_store import PluginReservationStore
 from opbase.targets.provisioning_routes import create_router as create_provisioning_router
 from opbase.targets.provisioning_service import ProvisioningService
 from opbase.targets.registry import load_all, validate
@@ -70,6 +78,8 @@ DEFAULT_IGNORE_PATTERNS_PATH = "/opbase-event-ignore-patterns.yml"
 # テンプレート参照が必要）。
 DEFAULT_GRAFANA_DASHBOARD_TEMPLATE_PATH = "/opbase-grafana-dashboards/host-metrics.json.template"
 DEFAULT_GRAFANA_DASHBOARD_OUTPUT_PATH = "/opbase-grafana-dashboards/host-metrics.json"
+# 認証コンポーネント（opbase-auth）の待ち受けソケット（1I-DESIGN-pam-authentication.md参照）
+DEFAULT_AUTH_SOCKET_PATH = "/run/opbase-auth/auth.sock"
 
 
 def create_inner_app(
@@ -83,6 +93,7 @@ def create_inner_app(
     grafana_dashboard_template_path: str = DEFAULT_GRAFANA_DASHBOARD_TEMPLATE_PATH,
     grafana_dashboard_output_path: str = DEFAULT_GRAFANA_DASHBOARD_OUTPUT_PATH,
     catalog_dir: str = DEFAULT_CATALOG_DIR,
+    auth_socket_path: str = DEFAULT_AUTH_SOCKET_PATH,
 ) -> FastAPI:
     entries = load_all(Path(targets_dir))
     validate(entries)
@@ -116,20 +127,21 @@ def create_inner_app(
             "events.grafana_dashboard: failed to render %s", grafana_dashboard_output_path
         )
 
-    # OPB-REQ-F0519: LoginFailureTrackerを実際に配線する（実機確認で判明した回帰、
-    # design_log 2026-08-26エントリ参照。従前はRedmineAuthServiceのlogin_failure_tracker
-    # 引数が既定のNoneのままで、opbase自身のログイン失敗が本番で一切検知されていなかった）。
+    # OPB-REQ-F0519: opbase自身のログイン失敗を検知するLoginFailureTrackerを配線する。
     login_failure_tracker = LoginFailureTracker(
         threshold=settings.thresholds.login_failure_threshold,
         window_seconds=settings.thresholds.login_failure_window_seconds,
     )
-    auth_service = RedmineAuthService(
-        entries,
+    # ログイン判定はホスト側の認証コンポーネント（opbase-auth）へ委譲する
+    # （1I-DESIGN-pam-authentication.md 5.11節、OPB-REQ-F0308）
+    auth_service = AuthService(
+        auth_socket_path,
         session_store,
         login_failure_tracker=login_failure_tracker,
         events_store=events_store,
         notifier_settings=settings.smtp,
     )
+    auth_health_monitor = AuthHealthMonitor(auth_socket_path, events_store)  # OPB-REQ-F0633
     state_cache = StateCacheService(
         entries,
         agent_hub,
@@ -141,10 +153,23 @@ def create_inner_app(
         thresholds=settings.thresholds,
         notifier_settings=settings.smtp,
     )
+    # 新規作成とプラグインの反映が共有する「システム全体で同時に1件まで」のジョブスロット
+    # （1G-DESIGN-plugin-management.md 5.1節）
+    job_slot = JobSlot()
     provisioning_service = ProvisioningService(
-        agent_hub, entries, Path(targets_dir), host_metrics_cache
+        agent_hub, entries, Path(targets_dir), host_metrics_cache, job_slot=job_slot
     )
     instance_operation_service = InstanceOperationService()
+    plugin_reservations = PluginReservationStore()
+    plugin_reflect_service = PluginReflectService(
+        agent_hub,
+        entries,
+        state_cache,
+        host_metrics_cache,
+        job_slot,
+        instance_operation_service,
+        plugin_reservations,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -157,11 +182,13 @@ def create_inner_app(
         retention_task = asyncio.create_task(
             retention.run_forever(settings.event_retention_days, events_store)
         )
+        auth_health_task = asyncio.create_task(auth_health_monitor.run_forever())
         try:
             yield
         finally:
             task.cancel()
             retention_task.cancel()
+            auth_health_task.cancel()
 
     app = FastAPI(lifespan=lifespan)
 
@@ -178,10 +205,17 @@ def create_inner_app(
     app.include_router(
         create_provisioning_router(session_store, provisioning_service, Path(catalog_dir))
     )
-    app.include_router(create_operations_router(session_store, provisioning_service))
+    app.include_router(
+        create_operations_router(session_store, provisioning_service, plugin_reflect_service)
+    )
     app.include_router(
         create_instance_operation_router(
             session_store, entries, agent_hub, state_cache, instance_operation_service
+        )
+    )
+    app.include_router(
+        create_plugin_reflect_router(
+            session_store, entries, state_cache, plugin_reservations, plugin_reflect_service
         )
     )
 
@@ -206,6 +240,7 @@ def create_app(
     targets_dir: str = DEFAULT_TARGETS_DIR,
     prometheus_base_url: str = DEFAULT_PROMETHEUS_BASE_URL,
     catalog_dir: str = DEFAULT_CATALOG_DIR,
+    auth_socket_path: str = DEFAULT_AUTH_SOCKET_PATH,
 ) -> FastAPI:
     inner_app = create_inner_app(
         settings,
@@ -214,6 +249,7 @@ def create_app(
         targets_dir,
         prometheus_base_url,
         catalog_dir=catalog_dir,
+        auth_socket_path=auth_socket_path,
     )
     if settings.relative_url_root:
         # StarletteのMountはASGIの"lifespan"プロトコルをサブアプリへ伝播しない

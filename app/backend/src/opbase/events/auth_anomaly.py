@@ -1,7 +1,7 @@
 """opbase自身のログイン失敗をsliding windowで追跡する`LoginFailureTracker`
 (20-DESIGN-INTERNAL.md「#### events/auth_anomaly.py」参照)
 
-in-memory・同期実装（`RedmineAuthService`が保持する）。`time.monotonic()`で経過時間を判定する。
+in-memory・同期実装（`AuthService`が保持する）。`time.monotonic()`で経過時間を判定する。
 
 対応要件: OPB-REQ-F0519
 """

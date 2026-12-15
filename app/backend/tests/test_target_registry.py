@@ -1,11 +1,6 @@
 """TargetRegistry (opbase.targets.registry) の単体テスト
 
-【インターフェース前提（STEP4実装者はレビューのこと）】
-20-DESIGN-INTERNAL.md 内部設計（追加）節の `TargetRegistry` はモジュール構成表で
-「配置: app/backend/src/opbase/targets/registry.py」「公開関数: load_all/validate/write_back」
-と記載されており、既存の `opbase.config`（クラスを持たず関数のみのモジュール）と同じ
-スタイルを踏襲する。すなわち `TargetRegistry` は具象クラスではなく、モジュール
-`opbase.targets.registry` そのものを指す。
+`TargetRegistry`は具象クラスではなく、モジュール`opbase.targets.registry`そのものを指す。
 
 このファイルで前提とする公開シンボル:
 
@@ -17,7 +12,6 @@
         url: str | None = None
         image: str | None = None
         target_image_tag: str | None = None
-        auth_delegation: Literal["primary", "fallback"] | None = None
         file_path: Path | None = None   # 内部管理。書き戻し対象ファイルの絶対パス
 
     class RegistryValidationError(ValueError): ...
@@ -25,11 +19,7 @@
     def load_all(dir_path: Path) -> list[TargetEntry]: ...
     def validate(entries: list[TargetEntry]) -> None: ...
     def write_back(entry: TargetEntry, *, image: str, target_image_tag: str) -> None: ...
-    def resolve_auth_url(entry: TargetEntry) -> str | None: ...
-
-    # インスタンス作成機能（20-DESIGN-INTERNAL.md「内部設計（追加6）」#### targets/registry.py
-    # （既存拡張）」参照。STEP3着手時に判明した記載漏れを解消し確定したシグネチャ、
-    # design_log.md 2026-08-29 18:25エントリ参照）
+    def resolve_url(entry: TargetEntry) -> str | None: ...
     def create_entry(
         targets_dir: Path,
         *,
@@ -41,34 +31,18 @@
     ) -> TargetEntry: ...
     def remove_entry(entry: TargetEntry) -> None: ...
 
-設計判断の要点（create_entry/remove_entry、2026-08-29追加）:
-- ファイル名は`workspace_path`の末尾ディレクトリ名から生成する
-  （例: `workspace_path="/opt/redmine-workspaces/redmine-foo"`なら`redmine-foo.yml`）。
-- `image`・`target_image_tag`・`product`・`redmine_version`は作成時点では設定せず`None`の
-  ままとする（既存のenrichment機構が後から自動的に補完するため）。
-- `auth_delegation`は`_write_back_yaml`（ruamel round-trip）のドキュメントオブジェクトへ
-  明示的に`None`を代入し、空値キー（`auth_delegation:`）として書き出す（キー省略ではない）。
-
-設計判断の要点（人間レビュー用に明記、実装時に訂正。design_log 2026-08-20エントリ参照）:
+設計の要点:
 - `load_all` と `validate` は責務を分離する。`load_all` はYAMLの寛容なパースのみを行い、
   必須項目（表示名・ホスト識別子・ワークスペースパス・URL）が欠けていてもここでは
-  例外を送出しない（そのため TargetEntry の各フィールドは Optional として定義する）。
-  必須項目検証・primary/fallback件数検証は `validate` に一本化する
-  （20-DESIGN-INTERNAL.md「#### TargetRegistry」の関数分割に対応）。
-- `validate` は違反を検出したら `RegistryValidationError`（理由を含むメッセージ）を送出する。
-  複数ファイルにまたがる違反（primary 0件 / primary・fallback 2件以上）はエントリ一覧全体を見て
-  判定する。
-- **`url`は自動取得項目ではなく必須入力項目**（実機確認で判明した設計訂正）。RDCの
-  `info --json`が返す`redmine_bind`はRedmineホスト自身から見たbindアドレス（多くの場合
-  `127.0.0.1`バインド）であり、opbaseコンテナから機械的に到達可能なアドレスへ変換する手段が
-  無いため、`url`は利用者が自身のブラウザからアクセスする際のURLをそのまま入力する必須項目
-  へ変更した（`validate`の必須検証対象に含める）。`image`・`target_image_tag`のみ
-  opbase-agent経由の自動取得（enrichment）対象として残る。
-- `resolve_auth_url`は、`entry.url`（ブラウザから見た値）をそのまま返す（2026-09-01、
-  `locality`廃止に伴い`host.docker.internal`書き換えロジックを削除、
-  `16-DESIGN-locality-removal.md`参照）。
+  例外を送出しない。必須項目の検証は `validate` に一本化する。登録0件は検証を通過する。
+- 廃止済みのキー（`locality`・`auth_delegation`）が既存のYAMLに残っていても、未知のキーとして
+  無視して読み込む。`create_entry`はこれらのキーを書き出さない。
+- `create_entry`のファイル名は`workspace_path`の末尾ディレクトリ名から生成する。
+  `image`・`target_image_tag`・`product`・`redmine_version`は作成時点では`None`のままとする。
+- `url`は利用者が自身のブラウザからアクセスする際のURLをそのまま入力する必須項目で、
+  `resolve_url`はそれをそのまま返す（死活監視の接続先）。
 
-対応要件: OPB-REQ-F0001, OPB-REQ-F0004, OPB-REQ-F0005, OPB-REQ-F0301, OPB-REQ-F0602
+対応要件: OPB-REQ-F0002, OPB-REQ-F0005, OPB-REQ-F0602, OPB-REQ-F0707
 """
 from __future__ import annotations
 
@@ -82,7 +56,7 @@ from opbase.targets.registry import (
     create_entry,
     load_all,
     remove_entry,
-    resolve_auth_url,
+    resolve_url,
     validate,
     write_back,
 )
@@ -99,7 +73,6 @@ VALID_PRIMARY = {
     "host_id": "redmine-host-1",
     "workspace_path": "/opt/redmine-workspaces/primary",
     "url": "https://primary.example.com",
-    "auth_delegation": "primary",
 }
 
 VALID_FALLBACK = {
@@ -107,7 +80,6 @@ VALID_FALLBACK = {
     "host_id": "redmine-host-2",
     "workspace_path": "/opt/redmine-workspaces/fallback",
     "url": "https://fallback.example.com",
-    "auth_delegation": "fallback",
 }
 
 
@@ -121,8 +93,7 @@ class TestLoadAll:
         assert len(entries) == 2
         by_host = {e.host_id: e for e in entries}
         assert by_host["redmine-host-1"].display_name == "本番Redmine"
-        assert by_host["redmine-host-1"].auth_delegation == "primary"
-        assert by_host["redmine-host-2"].auth_delegation == "fallback"
+        assert by_host["redmine-host-2"].display_name == "予備Redmine"
 
     def test_load_all_sets_file_path_for_write_back(self, tmp_path: Path) -> None:
         yml_path = write_yaml(tmp_path / "primary.yml", VALID_PRIMARY)
@@ -140,11 +111,8 @@ class TestLoadAll:
     def test_load_all_ignores_leftover_locality_key_in_legacy_yaml(
         self, tmp_path: Path
     ) -> None:
-        """09-REQUIREMENTS-CHANGE-locality-removal.md「スコープ外」節: 既存の
-        opbase-targets.d/*.yml実データに廃止済みの`locality:`行が残っていても、
-        pydanticの既定動作（未知キーは無視）により読み込み・検証とも失敗しないこと
-        （実データの移行は不要という設計判断の裏付け。2026-09-01追加、
-        16-DESIGN-locality-removal.md参照）"""
+        """OPB-REQ-F0002: 既存のYAMLに廃止済みの`locality:`行が残っていても、
+        読み込み・検証とも失敗しない"""
         legacy_data = dict(VALID_PRIMARY)
         legacy_data["locality"] = "local"  # 廃止済みだが利用者環境に残り得るキー
         write_yaml(tmp_path / "primary.yml", legacy_data)
@@ -153,6 +121,22 @@ class TestLoadAll:
         assert len(entries) == 1
         assert entries[0].host_id == VALID_PRIMARY["host_id"]
         validate(entries)  # 例外を送出しないこと
+
+    def test_load_all_ignores_leftover_auth_delegation_key_in_legacy_yaml(
+        self, tmp_path: Path
+    ) -> None:
+        """OPB-REQ-F0002: 既存のYAMLに廃止済みの`auth_delegation:`行が残っていても、
+        読み込み・検証とも失敗せず、エントリにも保持しない"""
+        legacy_primary = dict(VALID_PRIMARY, auth_delegation="primary")
+        legacy_primary2 = dict(VALID_FALLBACK, auth_delegation="primary")
+        write_yaml(tmp_path / "primary.yml", legacy_primary)
+        write_yaml(tmp_path / "primary2.yml", legacy_primary2)
+
+        entries = load_all(tmp_path)
+
+        assert len(entries) == 2
+        assert not hasattr(entries[0], "auth_delegation")
+        validate(entries)  # primaryが2件でも例外を送出しないこと
 
 
 class TestValidate:
@@ -200,43 +184,22 @@ class TestValidate:
         entries = load_all(tmp_path)
         validate(entries)  # 例外を送出しないこと
 
-    def test_validate_raises_when_no_primary(self, tmp_path: Path) -> None:
-        """OPB-REQ-F0001: 認証委譲フラグprimaryが0件で例外"""
-        data = dict(VALID_FALLBACK)
-        write_yaml(tmp_path / "fallback.yml", data)
+    def test_validate_passes_for_empty_registry(self, tmp_path: Path) -> None:
+        """OPB-REQ-F0005（境界値）: 登録0件でも検証を通過する（Redmineが無くても起動できる）"""
         entries = load_all(tmp_path)
-        with pytest.raises(RegistryValidationError):
-            validate(entries)
+        assert entries == []
+        validate(entries)  # 例外を送出しないこと
 
-    def test_validate_raises_when_two_primary(self, tmp_path: Path) -> None:
-        """OPB-REQ-F0004: primaryが2件以上で例外"""
-        data1 = dict(VALID_PRIMARY)
-        data2 = dict(VALID_PRIMARY)
-        data2["host_id"] = "redmine-host-9"
-        write_yaml(tmp_path / "primary1.yml", data1)
-        write_yaml(tmp_path / "primary2.yml", data2)
-        entries = load_all(tmp_path)
-        with pytest.raises(RegistryValidationError):
-            validate(entries)
-
-    def test_validate_raises_when_two_fallback(self, tmp_path: Path) -> None:
-        """OPB-REQ-F0004: fallbackが2件以上で例外"""
-        primary = dict(VALID_PRIMARY)
-        fallback1 = dict(VALID_FALLBACK)
-        fallback2 = dict(VALID_FALLBACK)
-        fallback2["host_id"] = "redmine-host-9"
-        write_yaml(tmp_path / "primary.yml", primary)
-        write_yaml(tmp_path / "fallback1.yml", fallback1)
-        write_yaml(tmp_path / "fallback2.yml", fallback2)
-        entries = load_all(tmp_path)
-        with pytest.raises(RegistryValidationError):
-            validate(entries)
+    def test_validate_passes_without_any_delegation_role(self, tmp_path: Path) -> None:
+        """OPB-REQ-F0005: 認証委譲の役割を持たないエントリだけでも検証を通過する"""
+        write_yaml(tmp_path / "fallback.yml", dict(VALID_FALLBACK))
+        validate(load_all(tmp_path))  # 例外を送出しないこと
 
     def test_validate_passes_for_valid_registry_fixture(
         self, opbase_targets_valid_dir: Path
     ) -> None:
-        """tests/fixtures/opbase_targets_valid/ 一式（primary1件・fallback1件・
-        image/target_image_tag未確定の追加インスタンス1件）が検証を通過すること"""
+        """tests/fixtures/opbase_targets_valid/ 一式（image/target_image_tag未確定の
+        インスタンスを含む3件）が検証を通過すること"""
         entries = load_all(opbase_targets_valid_dir)
         validate(entries)  # 例外を送出しないこと
         assert len(entries) == 3
@@ -299,8 +262,7 @@ class TestWriteBack:
             "display_name: 本番Redmine\n"
             "host_id: redmine-host-1\n"
             "workspace_path: /opt/redmine-workspaces/primary\n"
-            "url: https://primary.example.com\n"
-            "auth_delegation: primary\n",
+            "url: https://primary.example.com\n",
             encoding="utf-8",
         )
         entries = load_all(tmp_path)
@@ -320,7 +282,7 @@ class TestWriteBack:
         assert written_text.index("host_id") < written_text.index("workspace_path")
 
 
-class TestResolveAuthUrl:
+class TestResolveUrl:
     def _entry(self, tmp_path: Path, *, url: str) -> object:
         data = dict(VALID_PRIMARY)
         data["url"] = url
@@ -328,11 +290,9 @@ class TestResolveAuthUrl:
         return load_all(tmp_path)[0]
 
     def test_returns_entry_url_unchanged(self, tmp_path: Path) -> None:
-        """OPB-REQ-F0301: entry.url（利用者から見たURL）をそのまま返す
-        （2026-09-01、`locality`廃止に伴いhost.docker.internal書き換えを削除、
-        `16-DESIGN-locality-removal.md`参照）"""
+        """entry.url（利用者から見たURL）をそのまま死活監視の接続先として返す"""
         entry = self._entry(tmp_path, url="https://remote.example.com/redmine")
-        assert resolve_auth_url(entry) == "https://remote.example.com/redmine"
+        assert resolve_url(entry) == "https://remote.example.com/redmine"
 
 
 class TestCreateEntry:
@@ -354,9 +314,8 @@ class TestCreateEntry:
         assert expected_path.exists()
         assert entry.file_path == expected_path
 
-    def test_create_entry_writes_auth_delegation_as_empty_key(self, tmp_path: Path) -> None:
-        """OPB-REQ-F0707: auth_delegationはキー省略・コメントアウトではなく、
-        明示的な空値キー（auth_delegation:）として書き出される"""
+    def test_create_entry_does_not_write_auth_delegation_key(self, tmp_path: Path) -> None:
+        """OPB-REQ-F0707: 廃止済みのキー（auth_delegation・locality）を書き出さない"""
         create_entry(
             tmp_path,
             display_name="新規Redmine",
@@ -366,13 +325,9 @@ class TestCreateEntry:
         )
 
         written_text = (tmp_path / "redmine-foo.yml").read_text(encoding="utf-8")
-        assert "auth_delegation:" in written_text
+        assert "auth_delegation" not in written_text
         with open(tmp_path / "redmine-foo.yml", encoding="utf-8") as f:
             written = yaml.safe_load(f)
-        assert "auth_delegation" in written
-        assert written["auth_delegation"] is None
-        # 2026-09-01: `locality`廃止に伴い新規作成YAMLへ書き出されないこと
-        # （16-DESIGN-locality-removal.md参照）
         assert "locality" not in written
 
     def test_create_entry_persists_input_fields(self, tmp_path: Path) -> None:
@@ -428,9 +383,8 @@ class TestCreateEntry:
         self, tmp_path: Path
     ) -> None:
         """OPB-REQ-F0707: create_entry()が返すTargetEntryをentries.append()すると、
-        同一リストを参照する別オブジェクトからも見える（entriesがRedmineAuthService・
-        StateCacheService・GET /api/targetsへ同一オブジェクト参照として渡されている前提の
-        検証。2026-08-29追加、セルフチェックで判明した記載漏れの解消）"""
+        同一リストを参照する別オブジェクトからも見える（entriesがStateCacheService・
+        GET /api/targetsへ同一オブジェクト参照として渡されている前提の検証）"""
         entries: list[TargetEntry] = []
 
         class FakeConsumer:

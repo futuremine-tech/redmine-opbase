@@ -255,6 +255,59 @@ class AgentHub:
             timeout=timeout,
         )
 
+    async def request_plugin_reflect_preflight(
+        self, hostname: str, *, workspace_path: str, timeout: float = 30.0
+    ) -> AgentInfoResult:
+        """OPB-REQ-F0815（1G-DESIGN-plugin-management.md 7.4節・7.5節）"""
+        return await self._request(
+            hostname,
+            {"type": "plugin_reflect_preflight_request", "workspace_path": workspace_path},
+            timeout=timeout,
+        )
+
+    async def request_plugin_reflect_start(
+        self,
+        hostname: str,
+        *,
+        workspace_path: str,
+        display_name: str,
+        host_id: str,
+        reservations: list[dict],
+        was_running: bool,
+        force_discard_backup: bool,
+        timeout: float = 30.0,
+    ) -> AgentInfoResult:
+        """OPB-REQ-F0811, F0812, F0819"""
+        return await self._request(
+            hostname,
+            {
+                "type": "plugin_reflect_start_request",
+                "workspace_path": workspace_path,
+                "display_name": display_name,
+                "host_id": host_id,
+                "reservations": reservations,
+                "was_running": was_running,
+                "force_discard_backup": force_discard_backup,
+            },
+            timeout=timeout,
+        )
+
+    async def request_plugin_reflect_status(
+        self, hostname: str, *, timeout: float = 10.0
+    ) -> AgentInfoResult:
+        """OPB-REQ-F0812"""
+        return await self._request(
+            hostname, {"type": "plugin_reflect_status_request"}, timeout=timeout
+        )
+
+    async def request_plugin_reflect_cancel(
+        self, hostname: str, *, timeout: float = 10.0
+    ) -> AgentInfoResult:
+        """OPB-REQ-F0814"""
+        return await self._request(
+            hostname, {"type": "plugin_reflect_cancel_request"}, timeout=timeout
+        )
+
     async def _request(
         self, hostname: str, message_without_request_id: dict, *, timeout: float
     ) -> AgentInfoResult:

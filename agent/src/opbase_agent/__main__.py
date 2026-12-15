@@ -21,6 +21,8 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     settings = config.load()
+    # プラグインの反映で使うバックアップの保管領域（1G-DESIGN-plugin-management.md 7.7節）
+    config.ensure_backup_dir(settings)
     asyncio.run(run_forever(settings))
 
 

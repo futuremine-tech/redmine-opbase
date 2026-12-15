@@ -152,6 +152,7 @@ import asyncio
 import json
 import logging
 from collections import deque
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, create_autospec
 
 import pytest
@@ -160,6 +161,16 @@ import websockets
 from opbase_agent import apache_publisher
 from opbase_agent.client import connect_once, run_forever
 from opbase_agent.config import AgentSettings
+
+
+@pytest.fixture(autouse=True)
+def _no_startup_cleanup(monkeypatch):
+    """run_forever()の起動時の片付け（dockerの呼び出し・保管領域の読み取り）を置き換える。
+    片付けを呼ぶこと自体は test_run_forever_cleans_up_residual_job_containers_once_before_connecting
+    で、片付けの中身は test_job_containers.py で検証する"""
+    monkeypatch.setattr(
+        "opbase_agent.plugin_reflect.cleanup_residual_job_containers", AsyncMock(return_value=None)
+    )
 
 
 async def _serve(handler):
@@ -1517,6 +1528,38 @@ async def test_connect_once_logs_disconnected_on_abnormal_close(
     )
 
 
+async def test_run_forever_cleans_up_residual_job_containers_once_before_connecting(
+    monkeypatch, tmp_path
+) -> None:
+    """[OPB-REQ-F0821] agentの起動時（接続を始める前）に、残存バックアップの反映のコンテナの片付けを
+    1回だけ行う（再接続のたびには行わない）"""
+    order: list[str] = []
+    cleanup = AsyncMock(side_effect=lambda backup_dir: order.append("cleanup"))
+    monkeypatch.setattr("opbase_agent.plugin_reflect.cleanup_residual_job_containers", cleanup)
+
+    async def _connect(settings):  # noqa: ANN001, ANN202
+        order.append("connect")
+        if order.count("connect") >= 2:
+            raise asyncio.CancelledError()
+        raise ConnectionRefusedError()
+
+    monkeypatch.setattr("opbase_agent.client.connect_once", _connect)
+    monkeypatch.setattr("opbase_agent.client.asyncio.sleep", AsyncMock())
+    settings = AgentSettings(
+        opbase_url="ws://localhost:1/opbase/ws/agent",
+        shared_secret="s3cr3t-agent-token",
+        hostname_override="redmine-host-1",
+        backup_dir=str(tmp_path / "backup"),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_forever(settings)
+
+    assert order == ["cleanup", "connect", "connect"]
+    cleanup.assert_awaited_once()
+    assert Path(cleanup.await_args.args[0]) == tmp_path / "backup"
+
+
 async def test_run_forever_warning_includes_failure_reason_on_one_line(
     monkeypatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1908,3 +1951,552 @@ async def test_stop_instance_request_logs_and_replies_detail_on_failure(monkeypa
     assert "no such service" in call_kwargs["detail"]
     assert received["reply"]["ok"] is False
     assert "no such service" in received["reply"]["data"]["detail"]
+
+
+# ---- プラグイン管理（1G-DESIGN-plugin-management.md 7.5節） ----
+#
+# PluginReflectJob・run_preflight・BackupSlotは置き換え、ディスパッチと応答の組み立て
+# （入力の再検証・他のジョブとの排他・失敗時のログ）を検証する。
+
+_RESERVATIONS = [
+    {"kind": "add", "name": "foo", "url": "https://github.com/example/foo.git", "ref": None},
+    {"kind": "delete", "name": "bar", "url": None, "ref": None},
+]
+
+
+class _FakeReflectJob:
+    instances: list["_FakeReflectJob"] = []
+
+    def __init__(self, **kwargs) -> None:  # noqa: ANN003
+        self.kwargs = kwargs
+        self.workspace_path = kwargs.get("workspace_path")
+        self.ran = False
+        self.status = {"status": "running", "steps": [], "message": None, "detail": None, "restored": False}
+        self.cancel_result = True
+        self.cancel_reasons: list[str | None] = []
+        _FakeReflectJob.instances.append(self)
+
+    async def run(self) -> None:
+        self.ran = True
+
+    def request_cancel(self, *, reason: str | None = None) -> bool:
+        self.cancel_reasons.append(reason)
+        return self.cancel_result
+
+    def status_dict(self) -> dict:
+        return self.status
+
+
+@pytest.fixture
+def reflect_env(monkeypatch, tmp_path):
+    _FakeReflectJob.instances = []
+    monkeypatch.setattr("opbase_agent.client.plugin_reflect.PluginReflectJob", _FakeReflectJob)
+    monkeypatch.setattr("opbase_agent.client._current_reflect_job", None)
+    monkeypatch.setattr("opbase_agent.client._current_job", None)
+    return tmp_path
+
+
+async def _exchange(settings: AgentSettings, messages: list[dict]) -> list[dict]:
+    replies: list[dict] = []
+
+    async def handler(websocket):  # noqa: ANN001
+        for message in messages:
+            await websocket.send(json.dumps(message))
+            reply = await asyncio.wait_for(websocket.recv(), timeout=5.0)
+            replies.append(json.loads(reply))
+            await asyncio.sleep(0)
+
+    server, port = await _serve(handler)
+    try:
+        connected = AgentSettings(
+            opbase_url=f"ws://localhost:{port}",
+            shared_secret="s3cr3t-agent-token",
+            hostname_override="redmine-host-1",
+            backup_dir=settings.backup_dir,
+        )
+        await asyncio.wait_for(connect_once(connected), timeout=5.0)
+    finally:
+        server.close()
+        await server.wait_closed()
+    return replies
+
+
+def _settings(backup_dir) -> AgentSettings:  # noqa: ANN001
+    return AgentSettings(opbase_url="ws://unused", shared_secret="x", backup_dir=str(backup_dir))
+
+
+def _start_message(**overrides) -> dict:  # noqa: ANN003
+    message = {
+        "type": "plugin_reflect_start_request",
+        "request_id": "req-reflect-start",
+        "workspace_path": "/opt/redmine-workspaces/redmine-foo",
+        "display_name": "redmine-foo",
+        "host_id": "redmine-host-1",
+        "reservations": _RESERVATIONS,
+        "was_running": True,
+        "force_discard_backup": False,
+    }
+    message.update(overrides)
+    return message
+
+
+async def test_plugin_reflect_preflight_request_calls_run_preflight(monkeypatch, reflect_env) -> None:
+    """[OPB-REQ-F0815] plugin_reflect_preflight_requestでrun_preflightを呼び、結果をそのまま返す"""
+    from pathlib import Path
+
+    result = {
+        "docker_available": True,
+        "disk_space_ok": True,
+        "backup_space_ok": True,
+        "rdc_version_ok": True,
+        "residual_backup": None,
+    }
+    run_preflight = AsyncMock(return_value=result)
+    monkeypatch.setattr("opbase_agent.client.plugin_reflect.run_preflight", run_preflight)
+
+    replies = await _exchange(
+        _settings(reflect_env),
+        [
+            {
+                "type": "plugin_reflect_preflight_request",
+                "request_id": "req-reflect-pre",
+                "workspace_path": "/opt/redmine-workspaces/redmine-foo",
+            }
+        ],
+    )
+
+    run_preflight.assert_awaited_once_with(
+        Path("/opt/redmine-workspaces/redmine-foo"),
+        backup_dir=Path(reflect_env),
+        rdc_bin=Path("/opt/opbase-agent/rdc-clone/bin/redmine-docker-workspace"),
+    )
+    assert replies[0]["type"] == "plugin_reflect_preflight_result"
+    assert replies[0]["request_id"] == "req-reflect-pre"
+    assert replies[0]["ok"] is True
+    assert replies[0]["data"] == result
+
+
+async def test_plugin_reflect_start_request_starts_job_in_background(reflect_env) -> None:
+    """[OPB-REQ-F0812] 開始を受け付けた時点でaccepted=trueを返し、ジョブをバックグラウンドで実行する"""
+    from pathlib import Path
+
+    from opbase_agent import client
+
+    replies = await _exchange(_settings(reflect_env), [_start_message()])
+
+    assert replies[0]["type"] == "plugin_reflect_start_result"
+    assert replies[0]["ok"] is True
+    assert replies[0]["data"] == {"accepted": True}
+    assert len(_FakeReflectJob.instances) == 1
+    job = _FakeReflectJob.instances[0]
+    assert job.kwargs == {
+        "workspace_path": "/opt/redmine-workspaces/redmine-foo",
+        "display_name": "redmine-foo",
+        "host_id": "redmine-host-1",
+        "reservations": _RESERVATIONS,
+        "was_running": True,
+        "backup_dir": Path(reflect_env),
+        "rdc_bin": Path("/opt/opbase-agent/rdc-clone/bin/redmine-docker-workspace"),
+    }
+    assert client._current_reflect_job is job
+    await asyncio.sleep(0.05)
+    assert job.ran is True
+
+
+async def test_plugin_reflect_start_request_rejects_invalid_reservation(reflect_env) -> None:
+    """[OPB-REQ-F0811] 異常系: 予約を検証し直し、1件でも規則に合わなければ何も実行しない"""
+    bad = [
+        _RESERVATIONS[0],
+        {"kind": "add", "name": "x", "url": "https://github.com/example/x;rm -rf /", "ref": None},
+    ]
+    replies = await _exchange(_settings(reflect_env), [_start_message(reservations=bad)])
+
+    assert replies[0]["ok"] is False
+    assert "url" in replies[0]["error"]
+    assert _FakeReflectJob.instances == []
+
+
+async def test_plugin_reflect_start_request_rejected_while_provisioning(monkeypatch, reflect_env) -> None:
+    """[OPB-REQ-F0813] 異常系: 新規作成の実行中は開始を拒否する"""
+    process = Mock()
+    process.returncode = None
+    monkeypatch.setattr("opbase_agent.client._current_job", {"process": process})
+
+    replies = await _exchange(_settings(reflect_env), [_start_message()])
+
+    assert replies[0]["ok"] is False
+    assert "実行中" in replies[0]["error"]
+    assert _FakeReflectJob.instances == []
+
+
+async def test_plugin_reflect_start_request_rejected_while_reflecting(monkeypatch, reflect_env) -> None:
+    """[OPB-REQ-F0813] 異常系: 反映の実行中は2件目の開始を拒否する"""
+    running = _FakeReflectJob()
+    monkeypatch.setattr("opbase_agent.client._current_reflect_job", running)
+    _FakeReflectJob.instances = []
+
+    replies = await _exchange(_settings(reflect_env), [_start_message()])
+
+    assert replies[0]["ok"] is False
+    assert "実行中" in replies[0]["error"]
+    assert _FakeReflectJob.instances == []
+
+
+async def test_plugin_reflect_start_request_discards_backup_when_forced(monkeypatch, reflect_env) -> None:
+    """[OPB-REQ-F0819] force_discard_backup=trueの場合は、ジョブの作成前に保管領域を破棄する"""
+    from pathlib import Path
+
+    order: list[str] = []
+
+    class _FakeSlot:
+        def __init__(self, backup_dir) -> None:  # noqa: ANN001
+            order.append(f"slot:{backup_dir}")
+
+        async def discard(self) -> None:
+            order.append("discard")
+
+    monkeypatch.setattr("opbase_agent.client.plugin_reflect.BackupSlot", _FakeSlot)
+    original_init = _FakeReflectJob.__init__
+
+    def _recording_init(self, **kwargs) -> None:  # noqa: ANN001, ANN003
+        order.append("job")
+        original_init(self, **kwargs)
+
+    monkeypatch.setattr(_FakeReflectJob, "__init__", _recording_init)
+
+    replies = await _exchange(_settings(reflect_env), [_start_message(force_discard_backup=True)])
+
+    assert replies[0]["ok"] is True
+    assert order == [f"slot:{Path(reflect_env)}", "discard", "job"]
+
+
+async def test_plugin_reflect_status_request_returns_idle_without_job(reflect_env) -> None:
+    """[OPB-REQ-F0812] ジョブが無ければstatus=idle"""
+    replies = await _exchange(
+        _settings(reflect_env), [{"type": "plugin_reflect_status_request", "request_id": "req-s"}]
+    )
+    assert replies[0]["type"] == "plugin_reflect_status_result"
+    assert replies[0]["ok"] is True
+    assert replies[0]["data"] == {"status": "idle"}
+
+
+async def test_plugin_reflect_status_request_returns_job_status_and_logs_failure_once(
+    monkeypatch, reflect_env
+) -> None:
+    """[OPB-REQ-F0820] ジョブの状態を返す。失敗を最初に返す際に1回だけopbase-failure.logへ追記する"""
+    job = _FakeReflectJob(workspace_path="/opt/redmine-workspaces/redmine-foo")
+    job.status = {
+        "status": "failed",
+        "steps": [{"name": "docker compose build", "state": "failed", "rollback": False}],
+        "message": "docker compose build に失敗しました",
+        "detail": "ERROR: failed to solve",
+        "restored": True,
+    }
+    monkeypatch.setattr("opbase_agent.client._current_reflect_job", job)
+    write_failure_log = Mock()
+    monkeypatch.setattr("opbase_agent.client.rdc_runner.write_failure_log", write_failure_log)
+
+    message = {"type": "plugin_reflect_status_request", "request_id": "req-s"}
+    replies = await _exchange(_settings(reflect_env), [message, message])
+
+    assert replies[0]["ok"] is True
+    assert replies[0]["data"] == job.status
+    assert replies[1]["data"] == job.status
+    write_failure_log.assert_called_once_with(
+        "/opt/redmine-workspaces/redmine-foo", operation="plugin_reflect", detail="ERROR: failed to solve"
+    )
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_plugin_reflect_cancel_request_forwards_to_job(monkeypatch, reflect_env, accepted: bool) -> None:
+    """[OPB-REQ-F0814] 中止の要求をジョブへ伝え、受け付けたか（復元中は受け付けない）を返す"""
+    job = _FakeReflectJob()
+    job.cancel_result = accepted
+    monkeypatch.setattr("opbase_agent.client._current_reflect_job", job)
+
+    replies = await _exchange(
+        _settings(reflect_env), [{"type": "plugin_reflect_cancel_request", "request_id": "req-c"}]
+    )
+    assert replies[0]["type"] == "plugin_reflect_cancel_result"
+    assert replies[0]["ok"] is True
+    assert replies[0]["data"] == {"accepted": accepted}
+
+
+async def test_plugin_reflect_cancel_request_without_job_is_not_accepted(reflect_env) -> None:
+    """[OPB-REQ-F0814] ジョブが無い場合は受け付けない"""
+    replies = await _exchange(
+        _settings(reflect_env), [{"type": "plugin_reflect_cancel_request", "request_id": "req-c"}]
+    )
+    assert replies[0]["ok"] is True
+    assert replies[0]["data"] == {"accepted": False}
+
+
+# ---- 反映ジョブの実行中に拒否する要求（1G-DESIGN-plugin-management.md 4.7節） ----
+
+_REFLECT_WORKSPACE = "/opt/redmine-workspaces/redmine-foo"
+
+
+def _create_message() -> dict:
+    return {
+        "type": "create_instance_request",
+        "request_id": "req-ci-reflect",
+        "workspace_path": "/opt/redmine-workspaces/redmine-new",
+        "product": "redmine",
+        "base_image": "library/redmine:6.1.4",
+        "relative_url_root": "/redmine-new",
+        "include_solidqueue_plugin": False,
+    }
+
+
+def _set_reflect_job(monkeypatch, *, status: str) -> _FakeReflectJob:  # noqa: ANN001
+    job = _FakeReflectJob(workspace_path=_REFLECT_WORKSPACE)
+    job.status = {**job.status, "status": status}
+    monkeypatch.setattr("opbase_agent.client._current_reflect_job", job)
+    return job
+
+
+async def test_create_instance_request_rejected_while_reflecting(monkeypatch, reflect_env) -> None:
+    """[OPB-REQ-F0813] 異常系: 反映ジョブの実行中は新規作成を拒否し、run_autoを呼ばない
+    （backendの排他が外れた後の最後の防御）"""
+    run_auto_mock = AsyncMock(return_value=(Mock(returncode=None), deque(maxlen=200)))
+    monkeypatch.setattr("opbase_agent.client.rdc_runner.run_auto", run_auto_mock)
+    _set_reflect_job(monkeypatch, status="running")
+
+    replies = await _exchange(_settings(reflect_env), [_create_message()])
+
+    assert replies[0]["type"] == "create_instance_result"
+    assert replies[0]["ok"] is False
+    assert replies[0]["error"] == "プラグインの反映が実行中です"
+    run_auto_mock.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("request_type", "function_name"),
+    [("start_instance_request", "start_containers"), ("stop_instance_request", "stop_containers")],
+)
+async def test_start_stop_request_rejected_for_reflecting_workspace(
+    monkeypatch, reflect_env, request_type: str, function_name: str
+) -> None:
+    """[OPB-REQ-F0813] 異常系: 反映中のワークスペースへの起動・停止を拒否し、コンテナを操作しない"""
+    containers_mock = Mock()
+    monkeypatch.setattr(f"opbase_agent.client.rdc_runner.{function_name}", containers_mock)
+    _set_reflect_job(monkeypatch, status="running")
+
+    replies = await _exchange(
+        _settings(reflect_env),
+        [{"type": request_type, "request_id": "req-op", "workspace_path": _REFLECT_WORKSPACE}],
+    )
+
+    assert replies[0]["type"] == request_type.removesuffix("_request") + "_result"
+    assert replies[0]["ok"] is False
+    assert replies[0]["error"] == "プラグインの反映が実行中のため、起動・停止はできません"
+    containers_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("request_type", "function_name"),
+    [("start_instance_request", "start_containers"), ("stop_instance_request", "stop_containers")],
+)
+async def test_start_stop_request_accepted_for_other_workspace_while_reflecting(
+    monkeypatch, reflect_env, request_type: str, function_name: str
+) -> None:
+    """[OPB-REQ-F0813] 境界値: 反映中でも、別のワークスペースへの起動・停止は受け付ける"""
+    containers_mock = Mock()
+    monkeypatch.setattr(f"opbase_agent.client.rdc_runner.{function_name}", containers_mock)
+    _set_reflect_job(monkeypatch, status="running")
+    other = "/opt/redmine-workspaces/redmine-other"
+
+    replies = await _exchange(
+        _settings(reflect_env),
+        [{"type": request_type, "request_id": "req-op", "workspace_path": other}],
+    )
+
+    assert replies[0]["ok"] is True
+    containers_mock.assert_called_once_with(other)
+
+
+@pytest.mark.parametrize("final", ["succeeded", "failed", "cancelled"])
+async def test_create_start_stop_accepted_after_reflect_finished(monkeypatch, reflect_env, final: str) -> None:
+    """[OPB-REQ-F0813] 境界値: 反映ジョブが終了した後（結果の確認前でも）は、新規作成・同じ
+    ワークスペースへの起動・停止を受け付ける"""
+    run_auto_mock = AsyncMock(return_value=(Mock(returncode=None), deque(maxlen=200)))
+    monkeypatch.setattr("opbase_agent.client.rdc_runner.run_auto", run_auto_mock)
+    start_mock = Mock()
+    stop_mock = Mock()
+    monkeypatch.setattr("opbase_agent.client.rdc_runner.start_containers", start_mock)
+    monkeypatch.setattr("opbase_agent.client.rdc_runner.stop_containers", stop_mock)
+    _set_reflect_job(monkeypatch, status=final)
+
+    replies = await _exchange(
+        _settings(reflect_env),
+        [
+            {"type": "start_instance_request", "request_id": "req-start", "workspace_path": _REFLECT_WORKSPACE},
+            {"type": "stop_instance_request", "request_id": "req-stop", "workspace_path": _REFLECT_WORKSPACE},
+            _create_message(),
+        ],
+    )
+
+    assert [reply["ok"] for reply in replies] == [True, True, True]
+    start_mock.assert_called_once_with(_REFLECT_WORKSPACE)
+    stop_mock.assert_called_once_with(_REFLECT_WORKSPACE)
+    run_auto_mock.assert_awaited_once()
+
+
+
+# ---- opbaseからの状態の確認が途絶えた場合の打ち切り（1G-DESIGN-plugin-management.md 4.7節） ----
+
+_SUPERVISION_REASON = "opbaseからの状態の確認が10分間途絶えたため、反映を中止しました。"
+
+
+class _FakeClock:
+    """opbase_agent.client.time の置き換え。asyncioのイベントループの時計には触れない"""
+
+    def __init__(self, now: float = 1000.0) -> None:
+        self.now = now
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def watchdog_env(monkeypatch, reflect_env):
+    from types import SimpleNamespace
+
+    clock = _FakeClock()
+    monkeypatch.setattr("opbase_agent.client.time", clock)
+    monkeypatch.setattr("opbase_agent.client._SUPERVISION_CHECK_INTERVAL_SECONDS", 0.0)
+    monkeypatch.setattr("opbase_agent.client._last_reflect_status_at", 0.0)
+    failure_log = Mock()
+    monkeypatch.setattr("opbase_agent.client.rdc_runner.write_failure_log", failure_log)
+    return SimpleNamespace(clock=clock, failure_log=failure_log, backup_dir=reflect_env)
+
+
+async def test_watchdog_cancels_when_status_requests_stop_for_timeout(monkeypatch, watchdog_env, caplog) -> None:
+    """[OPB-REQ-F0821] 異常系: 最後の状態の問い合わせから10分経過したら、理由を付けて反映を中止し、
+    WARNINGログとopbase-failure.logへ記録して終了する"""
+    import logging
+
+    from opbase_agent import client
+
+    job = _FakeReflectJob(workspace_path=_REFLECT_WORKSPACE)
+    monkeypatch.setattr("opbase_agent.client._last_reflect_status_at", 1000.0)
+    watchdog_env.clock.now = 1600.0
+
+    with caplog.at_level(logging.WARNING, logger="opbase_agent.client"):
+        await asyncio.wait_for(client._reflect_watchdog(job), timeout=2.0)
+
+    assert job.cancel_reasons == [_SUPERVISION_REASON]
+    watchdog_env.failure_log.assert_called_once_with(
+        _REFLECT_WORKSPACE, operation="plugin_reflect", detail=_SUPERVISION_REASON
+    )
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and r.name == "opbase_agent.client"]
+    assert any("no status request from opbase for 600 seconds" in r.getMessage() for r in warnings)
+
+
+async def test_watchdog_keeps_job_while_status_requests_arrive(monkeypatch, watchdog_env) -> None:
+    """[OPB-REQ-F0821] 境界値: 問い合わせを受け取り続けている間は、反映が10分を超えても中止しない"""
+    from opbase_agent import client
+
+    job = _FakeReflectJob(workspace_path=_REFLECT_WORKSPACE)
+    calls = {"n": 0}
+
+    def _status_dict() -> dict:
+        calls["n"] += 1
+        watchdog_env.clock.now += 300.0
+        client._last_reflect_status_at = watchdog_env.clock.now - 5.0  # 5秒前に問い合わせがあった
+        status = "running" if calls["n"] < 10 else "succeeded"
+        return {**job.status, "status": status}
+
+    job.status_dict = _status_dict  # type: ignore[method-assign]
+    monkeypatch.setattr("opbase_agent.client._last_reflect_status_at", watchdog_env.clock.now)
+
+    await asyncio.wait_for(client._reflect_watchdog(job), timeout=2.0)
+
+    assert job.cancel_reasons == []
+    watchdog_env.failure_log.assert_not_called()
+
+
+async def test_watchdog_does_not_cancel_before_timeout(monkeypatch, watchdog_env) -> None:
+    """[OPB-REQ-F0821] 境界値: 最後の問い合わせから10分未満のうちにジョブが終われば中止しない"""
+    from opbase_agent import client
+
+    job = _FakeReflectJob(workspace_path=_REFLECT_WORKSPACE)
+    calls = {"n": 0}
+
+    def _status_dict() -> dict:
+        calls["n"] += 1
+        watchdog_env.clock.now = 1000.0 + 299.0 * min(calls["n"], 2)  # 最大598秒
+        status = "running" if calls["n"] < 5 else "failed"
+        return {**job.status, "status": status}
+
+    job.status_dict = _status_dict  # type: ignore[method-assign]
+    monkeypatch.setattr("opbase_agent.client._last_reflect_status_at", 1000.0)
+
+    await asyncio.wait_for(client._reflect_watchdog(job), timeout=2.0)
+
+    assert job.cancel_reasons == []
+
+
+@pytest.mark.parametrize("final", ["succeeded", "failed", "cancelled"])
+async def test_watchdog_ends_without_cancel_after_job_finished(monkeypatch, watchdog_env, final: str) -> None:
+    """[OPB-REQ-F0821] 境界値: ジョブが終了していれば、経過時間にかかわらず中止せずに終わる"""
+    from opbase_agent import client
+
+    job = _FakeReflectJob(workspace_path=_REFLECT_WORKSPACE)
+    job.status = {**job.status, "status": final}
+    monkeypatch.setattr("opbase_agent.client._last_reflect_status_at", 0.0)
+    watchdog_env.clock.now = 5000.0
+
+    await asyncio.wait_for(client._reflect_watchdog(job), timeout=2.0)
+
+    assert job.cancel_reasons == []
+    watchdog_env.failure_log.assert_not_called()
+
+
+async def test_watchdog_does_not_log_when_cancel_is_refused_during_restore(monkeypatch, watchdog_env) -> None:
+    """[OPB-REQ-F0821] 境界値: 復元中で中止が受け付けられなかった場合は、記録せずに終わる
+    （復元は最後まで行われる）"""
+    from opbase_agent import client
+
+    job = _FakeReflectJob(workspace_path=_REFLECT_WORKSPACE)
+    job.cancel_result = False
+    monkeypatch.setattr("opbase_agent.client._last_reflect_status_at", 1000.0)
+    watchdog_env.clock.now = 1600.0
+
+    await asyncio.wait_for(client._reflect_watchdog(job), timeout=2.0)
+
+    assert job.cancel_reasons == [_SUPERVISION_REASON]
+    watchdog_env.failure_log.assert_not_called()
+
+
+async def test_status_request_records_last_status_time(monkeypatch, watchdog_env) -> None:
+    """[OPB-REQ-F0821] 正常系: plugin_reflect_status_requestを受け取るたびに、受信時刻を記録する"""
+    from opbase_agent import client
+
+    job = _FakeReflectJob(workspace_path=_REFLECT_WORKSPACE)
+    monkeypatch.setattr("opbase_agent.client._current_reflect_job", job)
+    watchdog_env.clock.now = 4321.0
+
+    await _exchange(
+        _settings(watchdog_env.backup_dir),
+        [{"type": "plugin_reflect_status_request", "request_id": "req-status"}],
+    )
+
+    assert client._last_reflect_status_at == 4321.0
+
+
+async def test_start_request_initializes_status_time_and_starts_watchdog(monkeypatch, watchdog_env) -> None:
+    """[OPB-REQ-F0821] 正常系: 反映の開始時に受信時刻を初期化し、ジョブとは別に監視タスクを起動する"""
+    from opbase_agent import client
+
+    watchdog = AsyncMock()
+    monkeypatch.setattr("opbase_agent.client._reflect_watchdog", watchdog)
+    watchdog_env.clock.now = 777.0
+
+    replies = await _exchange(_settings(watchdog_env.backup_dir), [_start_message()])
+    await asyncio.sleep(0)
+
+    assert replies[0]["ok"] is True
+    assert client._last_reflect_status_at == 777.0
+    job = _FakeReflectJob.instances[-1]
+    watchdog.assert_awaited_once_with(job)

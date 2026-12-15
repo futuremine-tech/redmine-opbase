@@ -4,8 +4,8 @@
   // 対応要件: OPB-REQ-F0014, F0404, F0406, F0407
   //
   // 左側: アプリケーションタイトル文字列（appTitle()）が設定されている場合のみ表示。
-  // 右側: currentUserが設定されている場合のみ「ID: <ユーザー名> authed by <表示名>」を
-  // 表示し、常にLogoutButtonを表示する。
+  // 右側: currentUserが設定されている場合のみ「ID: <ユーザー名>」を表示し、
+  // 常にLogoutButtonを表示する。
 
   import { appTitle, currentUser } from "../../stores/session";
   import LogoutButton from "./LogoutButton.svelte";
@@ -21,9 +21,7 @@
   </div>
   <div class="flex items-center gap-4">
     {#if $currentUser}
-      <span class="text-sm text-gray-300">
-        ID: {$currentUser.username} authed by {$currentUser.authedBy}
-      </span>
+      <span class="text-sm text-gray-300">ID: {$currentUser.username}</span>
     {/if}
     <LogoutButton />
   </div>

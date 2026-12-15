@@ -1,7 +1,7 @@
 """service_state: Prometheus HTTP APIへ probe_success を問い合わせる
 (20-DESIGN-INTERNAL.md「内部設計（追加2）」節参照)
 
-`StateCacheService.run_cycle_once` から、`registry.resolve_auth_url(entry)` で解決した
+`StateCacheService.run_cycle_once` から、`registry.resolve_url(entry)` で解決した
 URLを使って呼び出される。Prometheus自体への疎通に失敗した場合もHome画面全体を巻き込まない
 よう、例外を送出せず"unknown"へフォールバックする。
 

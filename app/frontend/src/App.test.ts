@@ -28,6 +28,11 @@ vi.mock("./stores/session", async (importOriginal) => {
 vi.mock("./stores/backgroundOperations", () => ({
   startPolling: vi.fn(),
   stopPolling: vi.fn(),
+  // InstanceDetail・PluginManagerが参照する（プラグインの反映、1G-DESIGN-plugin-management.md 8節）
+  pluginReflect: { subscribe: (fn: (v: unknown) => void) => { fn({ status: "idle" }); return () => {}; } },
+  cancelPluginReflect: vi.fn(),
+  acknowledgePluginReflect: vi.fn(),
+  fetchOperations: vi.fn(),
 }));
 
 vi.mock("./stores/targets", () => ({
@@ -69,7 +74,7 @@ describe("App", () => {
   });
 
   it("OPB-REQ-F0402: ログイン後は左サイドメニュー構造の画面へ切り替わり、ログイン画面は表示しない", async () => {
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+    currentUser.set({ username: "admin_user" });
     render(App);
 
     await waitFor(() => {
@@ -79,7 +84,7 @@ describe("App", () => {
   });
 
   it("OPB-REQ-F0404境界値: ログアウト操作（currentUserがnullへ戻る）後はログイン画面へ戻る", async () => {
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+    currentUser.set({ username: "admin_user" });
     render(App);
     await waitFor(() => {
       expect(screen.getByText("Home")).toBeInTheDocument();
@@ -100,7 +105,7 @@ describe("App", () => {
     expect(startPolling).not.toHaveBeenCalled();
 
     // login()成功時と同じくcurrentUserを設定する
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+    currentUser.set({ username: "admin_user" });
 
     await waitFor(() => {
       expect(screen.getByText("Home")).toBeInTheDocument();
@@ -110,7 +115,7 @@ describe("App", () => {
 
   it("OPB-REQ-F0704（#153）: セッションを復元できた（ログイン状態で表示した）場合、" +
     "作成状況の定期確認が1回だけ開始される", async () => {
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+    currentUser.set({ username: "admin_user" });
     render(App);
 
     await waitFor(() => {
@@ -121,7 +126,7 @@ describe("App", () => {
 
   it("OPB-REQ-F0704（#153）: ログアウトする（currentUserがnullへ戻る）と" +
     "作成状況の定期確認が停止される", async () => {
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+    currentUser.set({ username: "admin_user" });
     render(App);
     await waitFor(() => {
       expect(screen.getByText("Home")).toBeInTheDocument();
@@ -137,7 +142,7 @@ describe("App", () => {
   it("OPB-REQ-F0409（#153）: セッション切断を検知する（notifySessionExpired）と、" +
     "ログイン画面へ戻り、作成状況の定期確認が停止される（401の再送が続かない）", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+    currentUser.set({ username: "admin_user" });
     render(App);
     await waitFor(() => {
       expect(screen.getByText("Home")).toBeInTheDocument();
@@ -176,7 +181,7 @@ describe("App", () => {
         }),
       }),
     );
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+    currentUser.set({ username: "admin_user" });
     selectedTarget.set("primary");
     currentView.set("instanceDetail");
     render(App);

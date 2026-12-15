@@ -4,7 +4,7 @@
 // Header.svelte（新設、19-DESIGN-header-and-auth-events.md参照。App.svelteにインラインで
 // 書かれていた既存<header>要素の切り出し）の想定する仕様（STEP4実装の仕様）:
 //   - 左側: appTitle()（stores/session.ts）が値を持つ場合のみ表示。無ければ何も表示しない
-//   - 右側: currentUserストアが値を持つ場合のみ「ID: <username> authed by <authedBy>」を
+//   - 右側: currentUserストアが値を持つ場合のみ「ID: <username>」を
 //     表示し、常にLogoutButtonを表示する
 
 import { render, screen } from "@testing-library/svelte";
@@ -41,21 +41,25 @@ describe("Header", () => {
     expect(screen.queryByText(/Redmine/)).not.toBeInTheDocument();
   });
 
-  it("OPB-REQ-F0407: currentUserが設定されている場合" +
-    "「ID: <ユーザー名> authed by <表示名>」を表示する", () => {
-    currentUser.set({ username: "admin_user", authedBy: "本番Redmine" });
+  it("OPB-REQ-F0407: currentUserが設定されている場合「ID: <ユーザー名>」を表示する", () => {
+    currentUser.set({ username: "admin_user" });
     render(Header);
 
-    expect(
-      screen.getByText("ID: admin_user authed by 本番Redmine", { exact: false }),
-    ).toBeInTheDocument();
+    expect(screen.getByText("ID: admin_user")).toBeInTheDocument();
   });
 
-  it("OPB-REQ-F0407: currentUserが未設定の場合、認証情報を表示しない", () => {
+  it("OPB-REQ-F0407: 認証に使ったインスタンス名（authed by）は表示しない", () => {
+    currentUser.set({ username: "admin_user" });
+    const { container } = render(Header);
+
+    expect(container.textContent).not.toMatch(/authed by/);
+  });
+
+  it("OPB-REQ-F0407: currentUserが未設定の場合、ユーザー名を表示しない", () => {
     currentUser.set(null);
     render(Header);
 
-    expect(screen.queryByText(/authed by/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ID:/)).not.toBeInTheDocument();
   });
 
   it("OPB-REQ-F0404: LogoutButtonが常に表示される", () => {

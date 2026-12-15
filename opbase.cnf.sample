@@ -5,7 +5,7 @@
 #
 #   cp opbase.cnf.sample opbase.cnf
 #
-# 認証委譲先Redmine・監視対象インスタンスは、このファイルではなく opbase-targets.d/ 配下の
+# 監視対象インスタンスは、このファイルではなく opbase-targets.d/ 配下の
 # レジストリファイル（1インスタンス1ファイル）で登録します。
 # 詳しくは opbase-targets.d/opbase-targets.yml.sample を参照してください。
 

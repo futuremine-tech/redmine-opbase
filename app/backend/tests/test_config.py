@@ -1,12 +1,8 @@
 """ConfigLoader の単体テスト
 
-レジストリ移行（primary/fallback化）に伴い、Settings から master/sub関連フィールドを
-撤去し、OPBASE_AGENT_SHARED_SECRET（新規必須）を追加した新インターフェースへ対応する
-（develop/docs/20-DESIGN-INTERNAL.md 内部設計（追加）節、develop/docs/02-REQUIREMENTS-CHANGE-
-agent-network-and-identifier.md 参照）。
-
-primary登録必須（旧OPB-REQ-F0001）の検証は、Settingsではなく TargetRegistry#validate 側へ
-移った（tests/test_target_registry.py 参照）ため、本ファイルからは撤去する。
+Settings は監視対象インスタンスの接続先を持たず、opbase-agentとの通信に使う
+OPBASE_AGENT_SHARED_SECRET（必須）等を読み込む（develop/docs/20-DESIGN-INTERNAL.md参照）。
+レジストリ（opbase-targets.d/）の検証は tests/test_target_registry.py で行う。
 
 対応要件: OPB-REQ-F0002, OPB-REQ-F0003, OPB-REQ-F0103, OPB-REQ-F0601, OPB-REQ-F0603
 """

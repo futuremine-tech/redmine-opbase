@@ -78,7 +78,6 @@ def _write_primary_entry(tmp_path: Path) -> Path:
                 "host_id": "redmine-host-1",
                 "workspace_path": "/opt/redmine-workspaces/primary",
                 "url": "https://primary.example.com",
-                "auth_delegation": "primary",
             },
             f,
         )
@@ -118,7 +117,7 @@ async def test_websocket_is_relayed_bidirectionally_to_upstream_grafana(
 
     try:
         app, session_store = _build_app(tmp_path, upstream_port)
-        session_id, cookie_value = session_store.issue("admin_user", "primary", "primary instance")
+        session_id, cookie_value = session_store.issue("admin_user")
 
         async with _RunningServer(app) as running:
             async with websockets.connect(

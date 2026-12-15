@@ -1,7 +1,8 @@
 # opbase レジストリ エントリ（サンプル）
 #
-# このディレクトリ（opbase-targets.d/）には、opbaseが監視・認証委譲の対象とする
-# Redmineインスタンスを、1インスタンス1ファイル（YAML）で登録します。
+# このディレクトリ（opbase-targets.d/）には、opbaseが監視の対象とする
+# Redmineインスタンスを、1インスタンス1ファイル（YAML）で登録します。登録が0件でも
+# opbaseは起動し、ログインできます。
 #
 #   cp opbase-targets.yml.sample <任意の名前>.yml
 #
@@ -34,9 +35,3 @@ url: "http://192.168.1.27/redmine7"
 # opbase自身が書き込みます。登録時は空のままにしてください。
 # image:
 # target_image_tag:
-
-# [任意] このインスタンスを opbase ログイン時の認証委譲先として使うかどうか。
-# primary は必ず1件登録してください（未登録の場合、opbaseは起動時に失敗します）。
-# fallback は任意（primaryへ疎通できない場合のフォールバック先）、最大1件まで。
-# 値を設定しない場合、このインスタンスは監視のみの対象（認証委譲には使われない）になります。
-# auth_delegation: "primary"

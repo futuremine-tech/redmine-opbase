@@ -7,11 +7,11 @@ root loggerにはハンドラを設定しない（`disable_existing_loggers: Fal
 `docker logs`へ出力されない（OPB-REQ-F0628）。
 
 root logger（`logging.basicConfig()`）ではなく`opbase`名前空間のloggerへ直接ハンドラを
-設定する。root loggerに設定すると、`httpx`（Redmine/Grafana/Prometheusへの定期的な
+設定する。root loggerに設定すると、`httpx`（Grafana/Prometheus・認証コンポーネントへの定期的な
 HTTPリクエスト）等のサードパーティライブラリのINFOログも`docker logs`に出力され、
 異常検知のノイズになるため（2026-10-08、実機確認で判明）。
 
-対応要件: OPB-REQ-F0001〜OPB-REQ-F0003, OPB-REQ-F0103, OPB-REQ-F0104, OPB-REQ-F0628
+対応要件: OPB-REQ-F0002, OPB-REQ-F0003, OPB-REQ-F0103, OPB-REQ-F0104, OPB-REQ-F0628
 """
 from __future__ import annotations
 

@@ -43,8 +43,38 @@ export interface ProvisioningState {
   };
 }
 
+// プラグインの反映（1G-DESIGN-plugin-management.md 7.3節・8節）。
+// 対応要件: OPB-REQ-F0811〜F0820
+export interface PluginReservation {
+  kind: "add" | "update" | "delete";
+  name: string;
+  url: string | null;
+  ref: string | null;
+}
+
+export interface PluginReflectStep {
+  name: string;
+  state: "done" | "in_progress" | "pending" | "failed";
+  rollback: boolean; // 失敗・中止後の復元のステップか
+}
+
+export interface PluginReflectState {
+  status: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  target_id?: string;
+  display_name?: string;
+  host_id?: string;
+  reservations?: PluginReservation[];
+  steps?: PluginReflectStep[];
+  message?: string | null;
+  detail?: string | null;
+  was_running?: boolean;
+  restored?: boolean;
+  started_at?: string;
+}
+
 export interface OperationsStatus {
   provisioning?: ProvisioningState;
+  plugin_reflect?: PluginReflectState;
   [key: string]: unknown;
 }
 
@@ -161,4 +191,22 @@ export function acknowledgeCompletion(): void {
   // 新しいオブジェクト参照でのupdateにより、derivedのprovisioningを即座に再計算させる
   // （呼び出さないと次のポーリング周期までUIの表示切替が遅れてしまう）。
   operations.update((current) => ({ ...current }));
+}
+
+/** GET /api/operations/status の`plugin_reflect`（無ければidle）。新規作成と異なり、表示の確認は
+ * backendへ伝える（acknowledgePluginReflect）ため、ローカルの表示状態は持たない */
+export const pluginReflect = derived<typeof operations, PluginReflectState>(
+  operations,
+  ($operations) => $operations.plugin_reflect ?? { status: "idle" },
+);
+
+/** 反映の中止（POST /api/plugin-reflect/cancel） */
+export function cancelPluginReflect(): Promise<Record<string, unknown>> {
+  return postJson("/api/plugin-reflect/cancel");
+}
+
+/** 反映の結果の確認（POST /api/plugin-reflect/acknowledge の後、状態を取り直す） */
+export async function acknowledgePluginReflect(): Promise<void> {
+  await postJson("/api/plugin-reflect/acknowledge");
+  await fetchOperations();
 }

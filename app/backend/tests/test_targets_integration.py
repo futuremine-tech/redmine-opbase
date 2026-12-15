@@ -182,8 +182,3 @@ async def test_agent_connect_then_enrichment_reflected_in_targets_api(
     assert persisted["image"] == rdc_info_result["image"]
     assert persisted["target_image_tag"] == rdc_info_result["base_image_tag"]
     assert persisted["redmine_version"] == rdc_info_result["redmine_version"]
-
-# 2026-09-01: test_login_uses_resolve_auth_url_for_local_primary（locality=local時の
-# host.docker.internal書き換えを検証する回帰テスト）は、`locality`廃止に伴い削除した
-# （resolve_auth_url()がentry.urlをそのまま返す簡略化後は、書き換えの有無を区別する
-# シナリオ自体が成立しないため）。`16-DESIGN-locality-removal.md`参照。

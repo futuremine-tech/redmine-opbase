@@ -1,12 +1,10 @@
-"""SessionStore: 署名cookieの発行・検証・失効 (20-DESIGN-INTERNAL.md参照)
+"""SessionStore: 署名cookieの発行・検証・失効 (20-DESIGN-INTERNAL.md、
+1I-DESIGN-pam-authentication.md 5.8節参照)
 
-Session.source は "master"/"sub" から "primary"/"fallback" へ変更した
-（レジストリ再構成、20-DESIGN-INTERNAL.md「内部設計（追加）」節参照）。
+セッションはログインしたLinuxアカウント名のみを保持する。リクエストごとに認証コンポーネントへ
+再検証せず、署名付きcookieの検証のみで認証済みとみなす。
 
-`delegated_display_name`（19-DESIGN-header-and-auth-events.md参照、OPB-REQ-F0307）:
-認証代行に使用したインスタンスの表示名。ヘッダ領域の「ID: ... authed by ...」表示に使う。
-
-対応要件: OPB-REQ-F0303, OPB-REQ-F0305, OPB-REQ-F0307
+対応要件: OPB-REQ-F0303, OPB-REQ-F0305
 """
 from __future__ import annotations
 
@@ -14,7 +12,6 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Literal
 
 from itsdangerous import BadSignature, Signer
 
@@ -23,9 +20,7 @@ from itsdangerous import BadSignature, Signer
 class Session:
     session_id: str
     username: str
-    source: Literal["primary", "fallback"]
     issued_at: datetime
-    delegated_display_name: str  # OPB-REQ-F0307
 
 
 class SessionStore:
@@ -33,19 +28,12 @@ class SessionStore:
         self._signer = Signer(secrets.token_urlsafe(32))
         self._sessions: dict[str, Session] = {}
 
-    def issue(
-        self,
-        username: str,
-        source: Literal["primary", "fallback"],
-        delegated_display_name: str,
-    ) -> tuple[str, str]:
+    def issue(self, username: str) -> tuple[str, str]:
         session_id = str(uuid.uuid4())
         self._sessions[session_id] = Session(
             session_id=session_id,
             username=username,
-            source=source,
             issued_at=datetime.now(timezone.utc),
-            delegated_display_name=delegated_display_name,
         )
         cookie_value = self._signer.sign(session_id).decode("utf-8")
         return session_id, cookie_value

@@ -10,10 +10,10 @@ opbase本体（Web UI・バックエンド）のインストール手順です�
 | OS | Docker および `docker compose` プラグインが利用可能なLinuxホスト |
 | Apache | ブラウザから到達させるためのリバースプロキシに`httpd`（RHEL系）または`apache2`（Debian系）を使う場合、`mod_proxy` / `mod_proxy_http` / `mod_proxy_wstunnel` が有効になっている必要があります（後述「Apacheの設定」参照） |
 
-認証委譲先とするRedmineインスタンス（既存のものを使う場合も、新規に構築する場合も）については、
-後述「インストール手順」の中で案内します。
+opbaseへのログインには、opbaseを動かすホストのLinuxアカウントを使います。Redmineインスタンスが
+1件も無い状態でも起動・ログインでき、監視対象のインスタンスは起動後に登録します。
 
-opbaseはRedmine本体には一切手を加えません（REST API / BASIC認証によるアクセスのみ）。
+opbaseはRedmine本体には一切手を加えません。
 
 ## インストール手順
 
@@ -24,72 +24,41 @@ opbaseはRedmine本体には一切手を加えません（REST API / BASIC認証
    cd redmine-opbase
    ```
 
-2. 設定ファイルを用意します。
+2. `opbase-agent`と認証コンポーネントを導入します（[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)
+   「インストール手順」参照）。
 
-   ```bash
-   cp opbase.cnf.sample opbase.cnf
-   ```
+3. 必要に応じて、`opbase.cnf`のその他の項目を設定します（[D05_REFERENCE.md](D05_REFERENCE.md)
+   「設定ファイル（opbase.cnf）」参照）。
 
-   `opbase.cnf`に各種設定を行います。`opbase.cnf.sample`のコメントに必須・任意の区別と
-   設定内容が書かれています（詳細は[D05_REFERENCE.md](D05_REFERENCE.md)を参照してください）。
-
-3. 対象インスタンスが配置される各ホストへ `opbase-agent` を導入します
-   （[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)参照）。`opbase-agent` は、opbase自身と同一ホスト
-   であっても別途導入が必要です。まだ登録できるRedmineインスタンスが無い場合に備え、次の手順の
-   前にここで導入しておきます（`opbase-agent`の導入時に自動でcloneされるRDCを、次の手順で
-   使えるようにするためです）。
-
-4. 監視・認証委譲の対象とするRedmineインスタンスを登録します。
-
-   まだ登録できるRedmineインスタンスが無い場合は、前手順で導入したホストの
-   `/opt/opbase-agent/rdc-clone`（`opbase-agent`導入時に自動でcloneされたRDC本体）を使って、
-   新規に構築してください。
-
-   ```bash
-   /opt/opbase-agent/rdc-clone/bin/redmine-docker-workspace auto --target /srv/redmine-workspace --redmine 6.0.3 --fresh-db
-   ```
-
-   既存のRedmineインスタンスを使う場合も、新規に構築した場合も、登録の前に次の2点を確認して
-   ください。
-
-   - **対象Redmineの管理 > 設定 > API で「RESTによるWebサービスを有効にする」が必ずONになって
-     いること**（OFFのままだと、正しい認証情報でもopbaseからは常に「ユーザー名またはパスワード
-     が正しくありません」と表示されます。ブラウザからの通常ログインとは別設定のため見落としやすい
-     点です）
-   - is_admin権限を持つアカウントを保有していること
-
-   確認できたら、以下の手順で登録します。
-
-   ```bash
-   cp opbase-targets.d/opbase-targets.yml.sample opbase-targets.d/primary.yml
-   ```
-
-   `opbase-targets.d/primary.yml` を編集し、`display_name`・`host_id`・
-   `workspace_path`・`url`（あなた自身がブラウザでこのRedmineへアクセスする際のURLを
-   そのまま入力。opbaseは常にこのURLをそのまま接続先として使います）を
-   設定し、`auth_delegation: "primary"` を指定します（`primary` は必ず1件登録してください）。
-   他にも監視したいインスタンスがあれば、同様にファイルを追加してください。詳しくは
-   `opbase-targets.d/opbase-targets.yml.sample` を参照してください。
-
-5. opbaseを起動します。
+4. opbaseを起動します。
 
    ```bash
    docker compose up -d
    ```
 
-   初回起動時、Grafanaの初期セットアップ（service account token発行・admin passwordのローテー
-   ション）が自動的に行われます。利用者が別途手順を実行する必要はありません。
+   各ホストで`journalctl -u opbase-agent`を実行し、`opbase-agent: connected to <OPBASE_URL>`と
+   記録されていれば、`opbase-agent`が接続できています。`connection to <OPBASE_URL> failed`が
+   繰り返し記録される場合は、表示された理由を確認して`agent.conf`（[D05_REFERENCE.md](D05_REFERENCE.md)
+   「設定ファイル（agent.conf）」参照）を修正し、`opbase-agent`を再起動してください。
 
-   手順3で導入した各ホストの`opbase-agent`が実際に接続できているか、`journalctl -u opbase-agent`
-   で確認してください。
+5. ブラウザでopbaseにアクセスし、ログインを許可したLinuxアカウント（[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)
+   「インストール手順」の手順5参照）でログインします（[D04_GUI_MANUAL.md](D04_GUI_MANUAL.md)
+   「ログイン」参照）。opbaseは`127.0.0.1:38180`で待ち受けるため、ブラウザからアクセスするには
+   後述「Apacheの設定」が必要です。
 
-   - 成功時: `opbase-agent: connected to <OPBASE_URL>`
-   - 失敗時（再試行中）: `opbase-agent: connection to <OPBASE_URL> failed (...), retrying in ...s`
-     が繰り返し記録されます。表示された理由（接続先・認証等）を確認し、`agent.conf`
-     （[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)参照）を修正して`opbase-agent`を再起動してください。
+6. 監視の対象とするRedmineインスタンスを登録します（任意。後からいつでも追加できます）。
 
-6. 既定では `http://127.0.0.1:38180` でアプリが待ち受けます（ブラウザからアクセスする場合は
-   後述の「Apacheの設定」を参照してください）。
+   - 新しく作る場合: opbaseの画面から作成します（[D04_GUI_MANUAL.md](D04_GUI_MANUAL.md)
+     「新規インスタンス作成」参照）。作成したインスタンスは自動的に登録されます。
+   - 既存のインスタンスを登録する場合: サンプルをコピーして編集し、opbaseを再起動します。
+     設定内容はサンプル内のコメントと[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)「host_idの注意点」を
+     参照してください（ファイル名は任意、拡張子は`.yml`）。
+
+     ```bash
+     cp opbase-targets.d/opbase-targets.yml.sample opbase-targets.d/production.yml
+     vi opbase-targets.d/production.yml
+     docker compose restart app
+     ```
 
 ## Apacheの設定
 
@@ -99,7 +68,7 @@ opbaseはホストへ `127.0.0.1:38180` のみで公開されます。ブラウ�
 （`/ws/agent`）を使うため、通常のHTTPプロキシ設定に加えて`mod_proxy_wstunnel`によるWebSocket
 Upgrade対応が必要です。
 
-新規作成したインスタンスの公開設定（[D02_AGENT-SETUP.md](D02_AGENT-SETUP.md)の
+新規作成したインスタンスの公開設定（[D05_REFERENCE.md](D05_REFERENCE.md)「設定ファイル（agent.conf）」の
 `OPBASE_AGENT_APACHE_PUBLISH_DIR`）は、`opbase-agent`が書き込む、インスタンスごとの
 `ProxyPass`/`ProxyPassReverse`を記述した1ファイルのみです。この公開設定ファイルを読み込む設定は、
 新規インスタンス作成機能を使う各ホストで、それぞれ用意します（opbase自身と同居するホストなら
@@ -112,7 +81,7 @@ Upgrade対応が必要です。
 とする場合の設定例です（`/etc/httpd/conf.d/` 配下の任意のファイル名で配置します）。
 `mod_proxy` / `mod_proxy_http` / `mod_proxy_wstunnel` が有効になっている必要があります。
 
-`opbase.cnf`（手順2参照）の`OPBASE_RELATIVE_URL_ROOT`でサブパス運用する場合の例として、
+`opbase.cnf`（「インストール手順」の手順2・3参照）の`OPBASE_RELATIVE_URL_ROOT`でサブパス運用する場合の例として、
 以下では`/opbase`を使用しています。ルート運用する場合（`OPBASE_RELATIVE_URL_ROOT`を未設定の
 ままにする場合）は、設定例中の`/opbase`を`/`に読み替えてください。
 
@@ -259,6 +228,46 @@ httpsで組み立てるために、このヘッダが必要です。
 ## 導入時に実施するその他運用設定
 
 以下の項目は必要に応じて実施してください。
+
+### プロキシ・独自CA証明書が必要な環境でのイメージビルド
+
+イメージのビルド（`docker compose up -d`の初回、または`docker compose build`）はインターネット上の
+パッケージレジストリへ接続します。社内プロキシ経由でしか接続できない環境、またはプロキシが
+TLSインスペクション（通信の復号）を行う環境では、次の設定が必要です。
+
+**プロキシの指定**
+
+`docker compose`を実行するシェルのプロキシ環境変数（`HTTP_PROXY`・`HTTPS_PROXY`・
+`NO_PROXY`と、その小文字版）が、そのままビルドに引き継がれます。設定済みであれば追加の作業は
+不要です。未設定の変数はビルドに渡されません。
+
+```bash
+export HTTPS_PROXY=http://proxy.example.com:3128
+export https_proxy=$HTTPS_PROXY
+docker compose build
+```
+
+大文字と小文字の両方を設定する場合は、同じ値にしてください（値が異なると、いずれかの値に
+そろえられます）。
+
+**独自CA証明書の追加**
+
+プロキシがTLSインスペクションを行い、独自のCA証明書で署名している場合は、そのCA証明書を
+`app/extra-ca-certs/`へ配置してから、ビルドします。
+
+- 形式はPEMで、1ファイルに1証明書とします。拡張子は`.crt`にしてください（これ以外の拡張子の
+  ファイルは無視されます）。
+- 複数のCA証明書を配置できます。すべて信頼されます。
+- 配置した証明書はGitの管理対象外です（コミットされません）。
+- 証明書を配置しない場合は、従来どおりの動作です。
+
+```bash
+cp /path/to/corp-proxy-ca.crt app/extra-ca-certs/
+docker compose build
+docker compose up -d
+```
+
+証明書を追加・変更・削除した場合は、`docker compose build`を再実行してください。
 
 ### イベント監視の無視パターン
 

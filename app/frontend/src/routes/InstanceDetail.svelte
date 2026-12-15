@@ -1,12 +1,16 @@
 <script lang="ts">
   // InstanceDetail.svelte: インスタンス詳細画面（情報表示）
   // 対応要件: OPB-REQ-F0504, F0801〜F0804
+  // プラグイン管理（1G-DESIGN-plugin-management.md 2.1節・8節）: 「概要」「プラグイン管理」の
+  // タブを持つ。表示中のインスタンスの反映の実行中は、起動・停止を無効化する。
   // 1E-DESIGN-instance-detail-display.md参照。App.svelteのHeader・SideMenuはそのまま維持し、
   // <main>の中身のみがこのコンポーネントへ切り替わる（instanceCreateと同じ構造）。
   import { onMount } from "svelte";
   import { basePath, notifySessionExpired } from "../stores/session";
   import { currentView } from "../stores/currentView";
   import ConfirmDialog from "../lib/components/ConfirmDialog.svelte";
+  import PluginManager from "../lib/components/PluginManager.svelte";
+  import { pluginReflect } from "../stores/backgroundOperations";
 
   export let targetId: string;
 
@@ -50,6 +54,13 @@
   }
 
   let detail: TargetDetail | null = null;
+
+  type Tab = "overview" | "plugins";
+  let activeTab: Tab = "overview";
+  let reservationCount = 0;
+
+  // 表示中のインスタンスの反映が実行中か（OPB-REQ-F0813）
+  $: reflecting = $pluginReflect.status === "running" && $pluginReflect.target_id === targetId;
   let loading = true;
   let showErrorDetail = false;
 
@@ -77,6 +88,10 @@
   $: isAnyContainerRunning =
     detail?.redmine_container?.state === "running" ||
     detail?.db_container?.state === "running";
+
+  // 反映の確認ダイアログの「稼働中」は、Redmineのコンテナで判断する（agentと同じ基準。
+  // 1G-DESIGN-plugin-management.md 4.1節）
+  $: isRedmineRunning = detail?.redmine_container?.state === "running";
 
   // OPB-REQ-F0802: 確定要件の文言どおり「正常/異常/不明」とする（InstanceList一覧の
   // 「正常/停止/不明」とは異なる、1E-DESIGN-instance-detail-display.md参照）。
@@ -135,7 +150,23 @@
     loading = false;
   }
 
-  onMount(load);
+  async function loadReservationCount(): Promise<void> {
+    const response = await fetch(`${basePath()}/api/targets/${targetId}/plugin-reservations`, {
+      credentials: "include",
+    });
+    if (!response.ok) return;
+    const body = (await response.json()) as { reservations?: unknown };
+    reservationCount = Array.isArray(body.reservations) ? body.reservations.length : 0;
+  }
+
+  onMount(async () => {
+    await load();
+    await loadReservationCount();
+  });
+
+  function selectTab(tab: Tab): void {
+    activeTab = tab;
+  }
 
   function backToList(): void {
     currentView.set("home");
@@ -189,6 +220,54 @@
   {#if loading}
     <p class="text-gray-400">読み込み中...</p>
   {:else if detail}
+    <div role="tablist" class="flex gap-1 border-b border-gray-700">
+      <button
+        type="button"
+        role="tab"
+        id="tab-overview"
+        aria-selected={activeTab === "overview"}
+        aria-controls="tabpanel-overview"
+        on:click={() => selectTab("overview")}
+        class="px-4 py-2 text-sm font-medium {activeTab === 'overview'
+          ? 'border-b-2 border-blue-500 text-white'
+          : 'text-gray-400 hover:text-gray-200'}"
+      >
+        概要
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="tab-plugins"
+        aria-selected={activeTab === "plugins"}
+        aria-controls="tabpanel-plugins"
+        on:click={() => selectTab("plugins")}
+        class="flex items-center gap-2 px-4 py-2 text-sm font-medium {activeTab === 'plugins'
+          ? 'border-b-2 border-blue-500 text-white'
+          : 'text-gray-400 hover:text-gray-200'}"
+      >
+        プラグイン管理
+        {#if reflecting}
+          <span class="rounded bg-amber-700 px-2 py-0.5 text-xs text-amber-100">反映中</span>
+        {:else if reservationCount > 0}
+          <span class="rounded bg-blue-800 px-2 py-0.5 text-xs text-blue-100">予約 {reservationCount}件</span>
+        {/if}
+      </button>
+    </div>
+
+    {#if activeTab === "plugins"}
+      <div role="tabpanel" id="tabpanel-plugins" aria-labelledby="tab-plugins">
+        <PluginManager
+          {targetId}
+          displayName={detail.display_name}
+          hostId={detail.host_id}
+          plugins={detail.plugins}
+          wasRunning={isRedmineRunning}
+          onReservationsChange={(count) => (reservationCount = count)}
+          onReflectFinished={() => void load()}
+        />
+      </div>
+    {:else}
+    <div role="tabpanel" id="tabpanel-overview" aria-labelledby="tab-overview">
     {#if detail.detail_error}
       <p data-testid="detail-error" class="text-red-400">詳細情報を取得できませんでした</p>
       <div class="flex justify-end gap-2">
@@ -357,7 +436,16 @@
         </div>
       </div>
         <section class="space-y-2">
-          <h2 class="text-xs font-semibold uppercase text-gray-400">導入済みプラグイン</h2>
+          <div class="flex items-center justify-between gap-4">
+            <h2 class="text-xs font-semibold uppercase text-gray-400">導入済みプラグイン</h2>
+            <button
+              type="button"
+              on:click={() => selectTab("plugins")}
+              class="text-xs text-blue-400 hover:underline"
+            >
+              プラグイン管理へ →
+            </button>
+          </div>
           <ul role="list" class="space-y-1 rounded-lg bg-gray-800 p-3">
             {#if detail.plugins && detail.plugins.length > 0}
               {#each detail.plugins as plugin (plugin.name)}
@@ -365,7 +453,12 @@
                   <span>{plugin.name}</span>
                   <span class="text-xs text-right min-w-0 break-all">
                     {#if plugin.source}
-                      <a href={plugin.source} class="text-blue-400 hover:underline">{plugin.source}</a>
+                      <!-- https:// で始まる場合だけリンクにする（javascript: 等をリンクにしない、6.4節） -->
+                      {#if plugin.source.startsWith("https://")}
+                        <a href={plugin.source} class="text-blue-400 hover:underline">{plugin.source}</a>
+                      {:else}
+                        <span>{plugin.source}</span>
+                      {/if}
                       {#if plugin.ref}
                         <span class="text-gray-400">({plugin.ref})</span>
                       {/if}
@@ -407,6 +500,9 @@
               {/if}
             {/if}
           {/if}
+          {#if reflecting}
+            <p class="text-amber-400">プラグインの反映中のため、起動・停止はできません</p>
+          {/if}
           <div class="flex items-center gap-2">
             {#if operationRunning}
               <span
@@ -419,7 +515,7 @@
               <button
                 type="button"
                 data-testid="stop-button"
-                disabled={operationRunning}
+                disabled={operationRunning || reflecting}
                 on:click={() => (confirmAction = "stop")}
                 class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
               >
@@ -429,7 +525,7 @@
               <button
                 type="button"
                 data-testid="start-button"
-                disabled={operationRunning}
+                disabled={operationRunning || reflecting}
                 on:click={() => (confirmAction = "start")}
                 class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
               >
@@ -450,6 +546,8 @@
           </div>
         </section>
       </div>
+    {/if}
+    </div>
     {/if}
   {/if}
 
